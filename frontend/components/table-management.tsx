@@ -29,6 +29,13 @@ interface TableConfig {
   status: TableStatus
   description?: string
 }
+interface TableFormData {
+  name: string
+  location: string
+  hourlyRate: string
+  status: TableStatus
+  description: string
+}
 
 const mockTables: TableConfig[] = [
   {
@@ -87,13 +94,13 @@ export function TableManagement() {
   const [tables, setTables] = React.useState<TableConfig[]>(mockTables)
   const [showAddDialog, setShowAddDialog] = React.useState(false)
   const [editingTable, setEditingTable] = React.useState<TableConfig | null>(null)
-  const [formData, setFormData] = React.useState({
-    name: "",
-    location: "",
-    hourlyRate: "",
-    status: "active",
-    description: "",
-  })
+const [formData, setFormData] = React.useState<TableFormData>({
+  name: "",
+  location: "",
+  hourlyRate: "",
+  status: "active",
+  description: "",
+})
 
   const resetForm = () => {
     setFormData({
@@ -233,7 +240,7 @@ export function TableManagement() {
                   <Label htmlFor="status">Status</Label>
                   <Select
                     value={formData.status}
-                    onValueChange={(value: any) => setFormData({ ...formData, status: value as TableStatus })}
+                    onValueChange={(value) =>  setFormData({ ...formData, status: value as TableStatus })}
                   >
                     <SelectTrigger>
                       <SelectValue />
@@ -420,8 +427,7 @@ export function TableManagement() {
                 <Label htmlFor="edit-status">Status</Label>
                 <Select
                   value={formData.status}
-                  onValueChange={(value: any) => setFormData({ ...formData, status: value as TableStatus })}
-                >
+                    onValueChange={(value) =>  setFormData({ ...formData, status: value as TableStatus })}                >
                   <SelectTrigger>
                     <SelectValue />
                   </SelectTrigger>
