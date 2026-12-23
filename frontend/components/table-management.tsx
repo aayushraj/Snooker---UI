@@ -233,7 +233,7 @@ export function TableManagement() {
                   <Label htmlFor="status">Status</Label>
                   <Select
                     value={formData.status}
-                    onValueChange={(value: any) => setFormData({ ...formData, status: value })}
+                    onValueChange={(value: any) => setFormData({ ...formData, status: value as TableStatus })}
                   >
                     <SelectTrigger>
                       <SelectValue />
