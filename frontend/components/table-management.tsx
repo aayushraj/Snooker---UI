@@ -19,12 +19,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Plus, Edit, Trash2, MapPin, DollarSign, Settings } from "lucide-react"
 
+type TableStatus = "active" | "maintenance" | "disabled"
+
 interface TableConfig {
   id: number
   name: string
   location: string
   hourlyRate: number
-  status: "active" | "maintenance" | "disabled"
+  status: TableStatus
   description?: string
 }
 
@@ -89,7 +91,7 @@ export function TableManagement() {
     name: "",
     location: "",
     hourlyRate: "",
-    status: "active" as const,
+    status: "active",
     description: "",
   })
 
@@ -418,7 +420,7 @@ export function TableManagement() {
                 <Label htmlFor="edit-status">Status</Label>
                 <Select
                   value={formData.status}
-                  onValueChange={(value: any) => setFormData({ ...formData, status: value })}
+                  onValueChange={(value: any) => setFormData({ ...formData, status: value as TableStatus })}
                 >
                   <SelectTrigger>
                     <SelectValue />
