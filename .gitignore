@@ -38,15 +38,15 @@ yarn-error.log*
 next-env.d.ts
 
 # .NET
-bin/
-obj/
-*.user
-*.suo
-*.cache
-*.dll
-*.exe
-*.pdb
-*.log
+backend/bin/
+backend/obj/
+backend/*.user
+backend/*.suo
+backend/*.cache
+backend/*.dll
+backend/*.exe
+backend/*.pdb
+backend/*.log
 
 # Database
 *.db
