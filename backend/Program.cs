@@ -1,10 +1,11 @@
-using Microsoft.EntityFrameworkCore;
+using SnookerClubApi.Services;
+using SnookerClubApi.Repositories;
 using SnookerClubApi.Data;
+using SnookerClubApi.Endpoints;
 
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
-builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
@@ -24,9 +25,29 @@ builder.Services.AddCors(options =>
         });
 });
 
-// Add DbContext
-builder.Services.AddDbContext<ApplicationDbContext>(options =>
-    options.UseSqlite(builder.Configuration.GetConnectionString("DefaultConnection")));
+// Add Database Connection
+builder.Services.AddSingleton<IDbConnectionFactory, SqlServerConnectionFactory>();
+
+// Add Database Initializer
+builder.Services.AddScoped<IDbInitializer, DbInitializer>();
+
+// Add Repositories
+builder.Services.AddScoped<ITableRepository, TableRepository>();
+builder.Services.AddScoped<ICustomerRepository, CustomerRepository>();
+builder.Services.AddScoped<IOrderRepository, OrderRepository>();
+builder.Services.AddScoped<IReservationRepository, ReservationRepository>();
+builder.Services.AddScoped<IMembershipPlanRepository, MembershipPlanRepository>();
+builder.Services.AddScoped<IBillRepository, BillRepository>();
+builder.Services.AddScoped<ICustomerMembershipRepository, CustomerMembershipRepository>();
+
+// Add Services
+builder.Services.AddScoped<ITableService, TableService>();
+builder.Services.AddScoped<ICustomerService, CustomerService>();
+builder.Services.AddScoped<IOrderService, OrderService>();
+builder.Services.AddScoped<IReservationService, ReservationService>();
+builder.Services.AddScoped<IBillingService, BillingService>();
+builder.Services.AddScoped<IReportsService, ReportsService>();
+builder.Services.AddScoped<ICustomerMembershipService, CustomerMembershipService>();
 
 var app = builder.Build();
 
@@ -38,18 +59,26 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
-
 app.UseCors("AllowSpecificOrigins");
 
-app.UseAuthorization();
+// Initialize Database
+await InitializeDatabase(app);
 
-app.MapControllers();
-
-// Ensure database is created
-using (var scope = app.Services.CreateScope())
-{
-    var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-    context.Database.EnsureCreated();
-}
+// Register API Endpoints
+app.MapTableEndpoints();
+app.MapCustomerEndpoints();
+app.MapOrderEndpoints();
+app.MapReservationEndpoints();
+app.MapBillingEndpoints();
+app.MapReportsEndpoints();
+app.MapMembershipEndpoints();   
+app.MapCustomerMembershipEndpoints();
 
 app.Run();
+
+static async Task InitializeDatabase(WebApplication app)
+{
+    using var scope = app.Services.CreateScope();
+    var dbInitializer = scope.ServiceProvider.GetRequiredService<IDbInitializer>();
+    await dbInitializer.InitializeAsync();
+}

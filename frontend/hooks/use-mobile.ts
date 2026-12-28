@@ -18,3 +18,6 @@ export function useMobile() {
 
   return isMobile
 }
+
+// Export useIsMobile as an alias for useMobile
+export const useIsMobile = useMobile

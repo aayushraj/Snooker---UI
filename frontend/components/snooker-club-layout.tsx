@@ -32,6 +32,7 @@ import { TablesOverview } from "@/components/tables-overview"
 import { BillingSection } from "@/components/billing-section"
 import { TableManagement } from "@/components/table-management"
 import { MenuManagement } from "@/components/menu-management"
+import { CustomerManagement } from "@/components/customer-management"
 
 const navigationItems = [
   {
@@ -170,6 +171,59 @@ function TopNavbar() {
 
 export function SnookerClubLayout() {
   const [currentSection, setCurrentSection] = React.useState("dashboard")
+  const [customers, setCustomers] = React.useState([
+    {
+      id: 1,
+      name: "John Smith",
+      phone: "+1-555-0123",
+      email: "john.smith@email.com",
+      membershipPlan: "premium",
+      createdAt: "2024-01-01T10:00:00Z",
+      totalSessions: 15,
+      totalSpent: 450.00
+    },
+    {
+      id: 2,
+      name: "Sarah Johnson",
+      phone: "+1-555-0124",
+      email: "sarah.johnson@email.com",
+      membershipPlan: "vip",
+      createdAt: "2024-01-02T14:30:00Z",
+      totalSessions: 8,
+      totalSpent: 320.00
+    },
+    {
+      id: 3,
+      name: "Mike Wilson",
+      phone: "+1-555-0125",
+      email: "mike.wilson@email.com",
+      membershipPlan: "basic",
+      createdAt: "2024-01-03T09:15:00Z",
+      totalSessions: 5,
+      totalSpent: 125.00
+    }
+  ])
+
+  const handleAddCustomer = (customer: any) => {
+    const newCustomer = {
+      ...customer,
+      id: Date.now(),
+      createdAt: new Date().toISOString(),
+      totalSessions: 0,
+      totalSpent: 0
+    }
+    setCustomers(prev => [...prev, newCustomer])
+  }
+
+  const handleUpdateCustomer = (id: number, updates: any) => {
+    setCustomers(prev => prev.map(customer => 
+      customer.id === id ? { ...customer, ...updates } : customer
+    ))
+  }
+
+  const handleDeleteCustomer = (id: number) => {
+    setCustomers(prev => prev.filter(customer => customer.id !== id))
+  }
 
   return (
     <SidebarProvider>
@@ -182,10 +236,12 @@ export function SnookerClubLayout() {
           {currentSection === "billing" && <BillingSection />}
           {currentSection === "orders" && <MenuManagement />}
           {currentSection === "members" && (
-            <div className="text-center py-12">
-              <h2 className="text-xl font-semibold mb-2">Members Management</h2>
-              <p className="text-muted-foreground">Coming soon...</p>
-            </div>
+            <CustomerManagement 
+              customers={customers}
+              onAddCustomer={handleAddCustomer}
+              onUpdateCustomer={handleUpdateCustomer}
+              onDeleteCustomer={handleDeleteCustomer}
+            />
           )}
           {currentSection === "bookings" && (
             <div className="text-center py-12">

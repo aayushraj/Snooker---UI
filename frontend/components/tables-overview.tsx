@@ -5,8 +5,12 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Separator } from "@/components/ui/separator"
-import { Clock, DollarSign, Play, Pause, Square, StopCircle, User, Plus, Settings } from "lucide-react"
+import { Clock, DollarSign, Play, Pause, Square, StopCircle, User, Plus, Settings, ShoppingCart, ArrowRightLeft, CalendarDays } from "lucide-react"
 import { CustomerCreationDialog } from "@/components/customer-creation-dialog"
+import { OrderDialog } from "@/components/order-dialog"
+import { TransferTableDialog } from "@/components/transfer-table-dialog"
+import { ReserveTableDialog } from "@/components/reserve-table-dialog"
+import { getTables, startSession as apiStartSession, pauseSession as apiPauseSession, resumeSession as apiResumeSession, endSession as apiEndSession, transferSession as apiTransferSession, reserveTable as apiReserveTable, cancelReservation as apiCancelReservation } from "@/lib/api"
 
 interface Table {
   id: number
@@ -24,6 +28,12 @@ interface Table {
     totalAmount: number
     discount: number
   }
+  reservation?: {
+    customerName: string
+    customerPhone: string
+    reservationTime: string
+    duration: number
+  }
 }
 
 interface Customer {
@@ -33,84 +43,21 @@ interface Customer {
   membershipPlan: string
 }
 
-const mockTables: Table[] = [
-  {
-    id: 1,
-    name: "Table 1",
-    status: "occupied",
-    location: "Main Hall",
-    hourlyRate: 25,
-    currentSession: {
-      id: 1,
-      customerName: "John Smith",
-      customerPhone: "+1-555-0123",
-      membershipPlan: "premium",
-      startTime: "2024-01-08T14:30:00Z",
-      totalAmount: 37.5,
-      discount: 10,
-    },
-  },
-  {
-    id: 2,
-    name: "Table 2",
-    status: "paused",
-    location: "Main Hall",
-    hourlyRate: 25,
-    currentSession: {
-      id: 2,
-      customerName: "Sarah Johnson",
-      customerPhone: "+1-555-0124",
-      membershipPlan: "vip",
-      startTime: "2024-01-08T13:00:00Z",
-      pausedTime: 30,
-      totalAmount: 42.5,
-      discount: 15,
-    },
-  },
-  {
-    id: 3,
-    name: "Table 3",
-    status: "available",
-    location: "VIP Room",
-    hourlyRate: 35,
-  },
-  {
-    id: 4,
-    name: "Table 4",
-    status: "reserved",
-    location: "Main Hall",
-    hourlyRate: 25,
-  },
-  {
-    id: 5,
-    name: "Table 5",
-    status: "available",
-    location: "Main Hall",
-    hourlyRate: 25,
-  },
-  {
-    id: 6,
-    name: "Table 6",
-    status: "occupied",
-    location: "VIP Room",
-    hourlyRate: 35,
-    currentSession: {
-      id: 3,
-      customerName: "Mike Wilson",
-      customerPhone: "+1-555-0125",
-      membershipPlan: "basic",
-      startTime: "2024-01-08T15:00:00Z",
-      totalAmount: 33.25,
-      discount: 5,
-    },
-  },
-]
-
 const membershipPlans = {
-  none: { name: "Walk-in", discount: 0, color: "bg-gray-100 text-gray-800" },
-  basic: { name: "Basic", discount: 5, color: "bg-blue-100 text-blue-800" },
-  premium: { name: "Premium", discount: 10, color: "bg-purple-100 text-purple-800" },
-  vip: { name: "VIP", discount: 15, color: "bg-yellow-100 text-yellow-800" },
+  "Walk-in": { name: "Walk-in", discount: 0, color: "bg-gray-100 text-gray-800" },
+  "Basic": { name: "Basic", discount: 5, color: "bg-blue-100 text-blue-800" },
+  "Premium": { name: "Premium", discount: 15, color: "bg-purple-100 text-purple-800" },
+  "VIP": { name: "VIP", discount: 25, color: "bg-yellow-100 text-yellow-800" },
+  // Fallback for any other membership plans
+  "none": { name: "Walk-in", discount: 0, color: "bg-gray-100 text-gray-800" },
+  "basic": { name: "Basic", discount: 5, color: "bg-blue-100 text-blue-800" },
+  "premium": { name: "Premium", discount: 15, color: "bg-purple-100 text-purple-800" },
+  "vip": { name: "VIP", discount: 25, color: "bg-yellow-100 text-yellow-800" },
+}
+
+// Safe lookup function for membership plans
+function getMembershipPlan(membershipPlan: string) {
+  return membershipPlans[membershipPlan as keyof typeof membershipPlans] || membershipPlans["Walk-in"]
 }
 
 function getStatusColor(status: string) {
@@ -143,22 +90,49 @@ function getStatusIcon(status: string) {
   }
 }
 
-function formatDuration(startTime: string, pausedTime?: number, currentTime: Date) {
+function formatDuration(startTime: string, currentTime: Date, pausedTime?: number) {
   const start = new Date(startTime)
   const diffMs = currentTime.getTime() - start.getTime() - (pausedTime || 0) * 60000
   const hours = Math.floor(diffMs / (1000 * 60 * 60))
   const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60))
   const seconds = Math.floor((diffMs % (1000 * 60)) / 1000)
-  return `${hours}h ${minutes}m ${seconds}s`
+  return `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`
+}
+
+function calculateAmount(startTime: string, hourlyRate: number, currentTime: Date, pausedTime?: number) {
+  const start = new Date(startTime)
+  const diffMs = currentTime.getTime() - start.getTime() - (pausedTime || 0) * 60000
+  const hours = diffMs / (1000 * 60 * 60)
+  return (hours * hourlyRate).toFixed(2)
 }
 
 export function TablesOverview() {
-  const [tables, setTables] = React.useState<Table[]>(mockTables)
+  const [tables, setTables] = React.useState<Table[]>([])
   const [selectedTable, setSelectedTable] = React.useState<Table | null>(null)
   const [showCustomerDialog, setShowCustomerDialog] = React.useState(false)
-  const [showSessionDialog, setShowSessionDialog] = React.useState(false)
-
+  const [showOrderDialog, setShowOrderDialog] = React.useState(false)
+  const [showTransferDialog, setShowTransferDialog] = React.useState(false)
+  const [showReserveDialog, setShowReserveDialog] = React.useState(false)
   const [currentTime, setCurrentTime] = React.useState(new Date())
+  const [loading, setLoading] = React.useState(false)
+  const [error, setError] = React.useState<string | null>(null)
+
+  const refreshTables = React.useCallback(async () => {
+    try {
+      setLoading(true)
+      setError(null)
+      const data = await getTables()
+      setTables(data as unknown as Table[])
+    } catch (e: any) {
+      setError(e.message || "Failed to load tables")
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  React.useEffect(() => {
+    refreshTables()
+  }, [refreshTables])
 
   React.useEffect(() => {
     const timer = setInterval(() => {
@@ -168,44 +142,50 @@ export function TablesOverview() {
     return () => clearInterval(timer)
   }, [])
 
-  const handleStartSession = (customer: Customer) => {
+  const handleStartSession = async (customer: Customer | undefined) => {
     if (!selectedTable) return
-
-    const membershipPlan = membershipPlans[customer.membershipPlan as keyof typeof membershipPlans]
-    const newSession = {
-      id: Date.now(),
-      customerName: customer.name,
-      customerPhone: customer.phone,
-      membershipPlan: customer.membershipPlan,
-      startTime: new Date().toISOString(),
-      totalAmount: 0,
-      discount: membershipPlan.discount,
-    }
-
-    setTables((prev) =>
-      prev.map((table) =>
-        table.id === selectedTable.id ? { ...table, status: "occupied" as const, currentSession: newSession } : table,
-      ),
-    )
-
+    await apiStartSession(selectedTable.id, {
+      customerId: undefined,
+      customerName: customer?.name ?? "Walk-in Customer",
+      customerPhone: customer?.phone ?? "",
+      membershipPlan: customer?.membershipPlan ?? "walk-in",
+    })
     setSelectedTable(null)
     setShowCustomerDialog(false)
+    await refreshTables()
   }
 
-  const handlePauseSession = (tableId: number) => {
-    setTables((prev) => prev.map((table) => (table.id === tableId ? { ...table, status: "paused" as const } : table)))
+  const handlePauseSession = async (tableId: number) => {
+    await apiPauseSession(tableId)
+    await refreshTables()
   }
 
-  const handleResumeSession = (tableId: number) => {
-    setTables((prev) => prev.map((table) => (table.id === tableId ? { ...table, status: "occupied" as const } : table)))
+  const handleResumeSession = async (tableId: number) => {
+    await apiResumeSession(tableId)
+    await refreshTables()
   }
 
-  const handleEndSession = (tableId: number) => {
-    setTables((prev) =>
-      prev.map((table) =>
-        table.id === tableId ? { ...table, status: "available" as const, currentSession: undefined } : table,
-      ),
-    )
+  const handleEndSession = async (tableId: number) => {
+    // TODO: confirmation + billing popup trigger
+    await apiEndSession(tableId)
+    await refreshTables()
+  }
+
+  const handleTransferTable = async (fromTableId: number, toTableId: number) => {
+    await apiTransferSession(fromTableId, toTableId)
+    setShowTransferDialog(false)
+    await refreshTables()
+  }
+
+  const handleReserveTable = async (tableId: number, reservation: any) => {
+    await apiReserveTable(tableId, reservation)
+    setShowReserveDialog(false)
+    await refreshTables()
+  }
+
+  const handleCancelReservation = async (tableId: number) => {
+    await apiCancelReservation(tableId)
+    await refreshTables()
   }
 
   const activeTables = tables.filter((t) => t.status === "occupied").length
@@ -225,6 +205,10 @@ export function TablesOverview() {
           Table Settings
         </Button>
       </div>
+
+      {error && (
+        <div className="text-sm text-red-600">{error}</div>
+      )}
 
       {/* Statistics Cards */}
       <div className="grid gap-4 md:grid-cols-4">
@@ -297,57 +281,94 @@ export function TablesOverview() {
                     <span className="font-medium">{table.currentSession.customerName}</span>
                     <Badge
                       className={
-                        membershipPlans[table.currentSession.membershipPlan as keyof typeof membershipPlans].color
+                        getMembershipPlan(table.currentSession.membershipPlan).color
                       }
                     >
-                      {membershipPlans[table.currentSession.membershipPlan as keyof typeof membershipPlans].name}
+                      {getMembershipPlan(table.currentSession.membershipPlan).name}
                     </Badge>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <Clock className="h-4 w-4 text-muted-foreground" />
-                    <span className="text-lg font-mono font-bold text-green-600">
-                      {formatDuration(table.currentSession.startTime, table.currentSession.pausedTime, currentTime)}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <DollarSign className="h-4 w-4 text-muted-foreground" />
-                    <span className="text-sm font-medium">
-                      ${table.currentSession.totalAmount.toFixed(2)}
-                      {table.currentSession.discount > 0 && (
-                        <span className="text-green-600 ml-1">({table.currentSession.discount}% off)</span>
-                      )}
-                    </span>
+                  {/* Dominant Timer Display */}
+                  <div className="text-center space-y-2">
+                    <div className="text-3xl font-mono font-bold text-primary">
+                      {formatDuration(table.currentSession.startTime, currentTime, table.currentSession.pausedTime)}
+                    </div>
+                    <div className="text-sm text-muted-foreground">
+                      ${calculateAmount(table.currentSession.startTime, table.hourlyRate, currentTime, table.currentSession.pausedTime)}
+                    </div>
                   </div>
 
                   <Separator />
 
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
+                    {/* Order Button */}
+                    <Button 
+                      size="sm" 
+                      variant="outline" 
+                      onClick={() => {
+                        setSelectedTable(table)
+                        setShowOrderDialog(true)
+                      }}
+                      className="flex-1"
+                    >
+                      <ShoppingCart className="h-3 w-3 mr-1" />
+                      Order
+                    </Button>
+
+                    {/* Transfer Button */}
+                    <Button 
+                      size="sm" 
+                      variant="outline" 
+                      onClick={() => {
+                        setSelectedTable(table)
+                        setShowTransferDialog(true)
+                      }}
+                    >
+                      <ArrowRightLeft className="h-3 w-3" />
+                    </Button>
+
+                    {/* Pause/Resume Button */}
                     {table.status === "occupied" && (
                       <Button size="sm" variant="outline" onClick={() => handlePauseSession(table.id)}>
-                        <Pause className="h-3 w-3 mr-1" />
-                        Pause
+                        <Pause className="h-3 w-3" />
                       </Button>
                     )}
                     {table.status === "paused" && (
                       <Button size="sm" variant="outline" onClick={() => handleResumeSession(table.id)}>
-                        <Play className="h-3 w-3 mr-1" />
-                        Resume
+                        <Play className="h-3 w-3" />
                       </Button>
                     )}
+
+                    {/* End Session Button */}
                     <Button size="sm" variant="destructive" onClick={() => handleEndSession(table.id)}>
-                      <StopCircle className="h-3 w-3 mr-1" />
-                      End
+                      <StopCircle className="h-3 w-3" />
                     </Button>
                   </div>
+                </div>
+              ) : table.reservation ? (
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2">
+                    <CalendarDays className="h-4 w-4 text-muted-foreground" />
+                    <span className="font-medium">Reserved by {table.reservation.customerName}</span>
+                  </div>
+                  <div className="text-sm text-muted-foreground">
+                    {new Date(table.reservation.reservationTime).toLocaleString()}
+                  </div>
+                  <Button 
+                    size="sm" 
+                    variant="destructive" 
+                    onClick={() => handleCancelReservation(table.id)}
+                    className="w-full"
+                  >
+                    Cancel Reservation
+                  </Button>
                 </div>
               ) : (
                 <div className="text-center py-4">
                   <p className="text-sm text-muted-foreground mb-3">
-                    {table.status === "available" ? "Ready for new session" : "Reserved for booking"}
+                    Ready for new session
                   </p>
-                  {table.status === "available" && (
+                  <div className="flex flex-col gap-2">
                     <Button
                       onClick={() => {
                         setSelectedTable(table)
@@ -358,7 +379,18 @@ export function TablesOverview() {
                       <Plus className="h-4 w-4 mr-2" />
                       Start Session
                     </Button>
-                  )}
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        setSelectedTable(table)
+                        setShowReserveDialog(true)
+                      }}
+                      className="w-full"
+                    >
+                      <CalendarDays className="h-4 w-4 mr-2" />
+                      Reserve Table
+                    </Button>
+                  </div>
                 </div>
               )}
             </CardContent>
@@ -366,11 +398,42 @@ export function TablesOverview() {
         ))}
       </div>
 
-      {/* Customer Creation Dialog */}
+      {/* Dialogs */}
       <CustomerCreationDialog
         open={showCustomerDialog}
         onOpenChange={setShowCustomerDialog}
         onCustomerCreated={handleStartSession}
+        onStartWithoutCustomer={() => handleStartSession(undefined)}
+      />
+
+      <OrderDialog
+        open={showOrderDialog}
+        onOpenChange={setShowOrderDialog}
+        tableId={selectedTable?.id || 0}
+        customer={selectedTable?.currentSession}
+      />
+
+      <TransferTableDialog
+        open={showTransferDialog}
+        onOpenChange={setShowTransferDialog}
+        fromTable={selectedTable}
+        availableTables={tables.filter(t => t.status === "available")}
+        onTransfer={(toTableId) => {
+          if (selectedTable) {
+            handleTransferTable(selectedTable.id, toTableId)
+          }
+        }}
+      />
+
+      <ReserveTableDialog
+        open={showReserveDialog}
+        onOpenChange={setShowReserveDialog}
+        table={selectedTable}
+        onReserve={(reservation) => {
+          if (selectedTable) {
+            handleReserveTable(selectedTable.id, reservation)
+          }
+        }}
       />
     </div>
   )

@@ -1,187 +1,192 @@
 "use client"
 
 import * as React from "react"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Badge } from "@/components/ui/badge"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Crown, Star, User, Zap } from "lucide-react"
+import { User, Phone, Mail, Crown, Star, Gift } from "lucide-react"
+
+interface Customer {
+  name: string
+  phone: string
+  email: string
+  membershipPlan: string
+}
 
 interface CustomerCreationDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  onCustomerCreated: (customer: {
-    name: string
-    phone: string
-    email: string
-    membershipPlan: string
-  }) => void
+  onCustomerCreated: (customer?: Customer) => void
+  onStartWithoutCustomer: () => void
 }
 
 const membershipPlans = [
   {
-    id: "none",
-    name: "Walk-in Customer",
-    description: "No membership benefits",
+    id: "walk-in",
+    name: "Walk-in",
     discount: 0,
+    description: "No membership",
     icon: User,
-    color: "bg-gray-100 text-gray-800 border-gray-200",
+    color: "bg-gray-500"
   },
   {
     id: "basic",
-    name: "Basic Member",
-    description: "5% discount on all services",
+    name: "Basic",
     discount: 5,
+    description: "5% discount on all services",
     icon: Star,
-    color: "bg-blue-100 text-blue-800 border-blue-200",
+    color: "bg-blue-500"
   },
   {
     id: "premium",
-    name: "Premium Member",
-    description: "10% discount + priority booking",
+    name: "Premium",
     discount: 10,
-    icon: Zap,
-    color: "bg-purple-100 text-purple-800 border-purple-200",
+    description: "10% discount + priority booking",
+    icon: Crown,
+    color: "bg-purple-500"
   },
   {
     id: "vip",
-    name: "VIP Member",
-    description: "15% discount + exclusive benefits",
+    name: "VIP",
     discount: 15,
-    icon: Crown,
-    color: "bg-yellow-100 text-yellow-800 border-yellow-200",
-  },
+    description: "15% discount + exclusive benefits",
+    icon: Gift,
+    color: "bg-yellow-500"
+  }
 ]
 
-export function CustomerCreationDialog({ open, onOpenChange, onCustomerCreated }: CustomerCreationDialogProps) {
-  const [formData, setFormData] = React.useState({
+export function CustomerCreationDialog({
+  open,
+  onOpenChange,
+  onCustomerCreated,
+  onStartWithoutCustomer
+}: CustomerCreationDialogProps) {
+  const [customer, setCustomer] = React.useState<Customer>({
     name: "",
     phone: "",
     email: "",
-    membershipPlan: "none",
+    membershipPlan: "walk-in"
   })
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
-    if (formData.name.trim()) {
-      onCustomerCreated(formData)
-      setFormData({ name: "", phone: "", email: "", membershipPlan: "none" })
-      onOpenChange(false)
+    if (customer.name.trim()) {
+      onCustomerCreated(customer)
+      setCustomer({
+        name: "",
+        phone: "",
+        email: "",
+        membershipPlan: "walk-in"
+      })
     }
   }
 
-  const selectedPlan = membershipPlans.find((plan) => plan.id === formData.membershipPlan)
+  const handleStartWithoutCustomer = () => {
+    onStartWithoutCustomer()
+    setCustomer({
+      name: "",
+      phone: "",
+      email: "",
+      membershipPlan: "walk-in"
+    })
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[600px]">
+      <DialogContent className="sm:max-w-[500px]">
         <DialogHeader>
-          <DialogTitle>Create New Customer</DialogTitle>
+          <DialogTitle>Start Session</DialogTitle>
           <DialogDescription>
-            Enter customer details to start a new session. You can edit the profile later.
+            Create a customer profile or start without customer details
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-6">
-          <div className="grid grid-cols-2 gap-4">
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {/* Customer Details */}
+          <div className="space-y-3">
             <div className="space-y-2">
-              <Label htmlFor="name">Customer Name *</Label>
+              <Label htmlFor="name">Customer Name</Label>
               <Input
                 id="name"
-                value={formData.name}
-                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                placeholder="Enter full name"
-                required
+                placeholder="Enter customer name"
+                value={customer.name}
+                onChange={(e) => setCustomer({ ...customer, name: e.target.value })}
               />
             </div>
+
             <div className="space-y-2">
               <Label htmlFor="phone">Phone Number</Label>
               <Input
                 id="phone"
-                value={formData.phone}
-                onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
                 placeholder="Enter phone number"
+                value={customer.phone}
+                onChange={(e) => setCustomer({ ...customer, phone: e.target.value })}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="email">Email (Optional)</Label>
+              <Input
+                id="email"
+                type="email"
+                placeholder="Enter email address"
+                value={customer.email}
+                onChange={(e) => setCustomer({ ...customer, email: e.target.value })}
               />
             </div>
           </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="email">Email Address</Label>
-            <Input
-              id="email"
-              type="email"
-              value={formData.email}
-              onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-              placeholder="Enter email address"
-            />
-          </div>
-
+          {/* Membership Plans */}
           <div className="space-y-3">
             <Label>Membership Plan</Label>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-2">
               {membershipPlans.map((plan) => {
                 const Icon = plan.icon
                 return (
-                  <Card
+                  <div
                     key={plan.id}
-                    className={`cursor-pointer transition-all ${
-                      formData.membershipPlan === plan.id
-                        ? "ring-2 ring-primary border-primary"
-                        : "hover:border-primary/50"
+                    className={`p-3 border rounded-lg cursor-pointer transition-colors ${
+                      customer.membershipPlan === plan.id
+                        ? "border-primary bg-primary/5"
+                        : "border-border hover:border-primary/50"
                     }`}
-                    onClick={() => setFormData({ ...formData, membershipPlan: plan.id })}
+                    onClick={() => setCustomer({ ...customer, membershipPlan: plan.id })}
                   >
-                    <CardHeader className="pb-2">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <Icon className="h-4 w-4" />
-                          <CardTitle className="text-sm">{plan.name}</CardTitle>
-                        </div>
-                        {plan.discount > 0 && (
-                          <Badge variant="secondary" className={plan.color}>
-                            {plan.discount}% OFF
-                          </Badge>
-                        )}
+                    <div className="flex items-center space-x-2">
+                      <Icon className={`h-4 w-4 ${plan.color} text-white rounded-full p-0.5`} />
+                      <div className="flex-1">
+                        <div className="font-medium text-sm">{plan.name}</div>
+                        <div className="text-xs text-muted-foreground">{plan.description}</div>
                       </div>
-                    </CardHeader>
-                    <CardContent className="pt-0">
-                      <CardDescription className="text-xs">{plan.description}</CardDescription>
-                    </CardContent>
-                  </Card>
+                      <Badge variant="secondary">{plan.discount}%</Badge>
+                    </div>
+                  </div>
                 )
               })}
             </div>
           </div>
 
-          {selectedPlan && selectedPlan.discount > 0 && (
-            <div className="p-3 bg-green-50 border border-green-200 rounded-lg">
-              <div className="flex items-center gap-2">
-                <selectedPlan.icon className="h-4 w-4 text-green-600" />
-                <span className="text-sm font-medium text-green-800">{selectedPlan.name} Selected</span>
-              </div>
-              <p className="text-xs text-green-600 mt-1">
-                Customer will receive {selectedPlan.discount}% discount on all services
-              </p>
-            </div>
-          )}
-
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-              Cancel
+          {/* Action Buttons */}
+          <div className="flex gap-2 pt-4">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleStartWithoutCustomer}
+              className="flex-1"
+            >
+              Start Without Customer
             </Button>
-            <Button type="submit" disabled={!formData.name.trim()}>
-              Create Customer & Start Session
+            <Button
+              type="submit"
+              disabled={!customer.name.trim()}
+              className="flex-1"
+            >
+              Start Session
             </Button>
-          </DialogFooter>
+          </div>
         </form>
       </DialogContent>
     </Dialog>

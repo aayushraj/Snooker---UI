@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("SnookerClubApi")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+6681edf9710aac7849238ac744758143ea27cd87")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+187503495e6b749078837d10913e33d2920a04e4")]
 [assembly: System.Reflection.AssemblyProductAttribute("SnookerClubApi")]
 [assembly: System.Reflection.AssemblyTitleAttribute("SnookerClubApi")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]
