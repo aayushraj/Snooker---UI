@@ -244,7 +244,7 @@ function QrDialog({ tables, onClose, onSaved }: { tables: ClubTable[]; onClose: 
       extra={single ? { label: "Replace code", onClick: async () => { await post(`/config/tables/${single.tableId}/new-qr`); await onSaved() } } : undefined}
       description={
         <div className="space-y-2">
-          {!club.publicUrl && <p className="rounded-md bg-amber-100 p-2 text-amber-900">Set the public web address in Club settings before you print. Until then the code opens {base}, which customers&apos; phones may not reach.</p>}
+          {!club.publicUrl && <p className="rounded-md bg-wait/15 p-2 text-wait">Set the public web address in Club settings before you print. Until then the code opens {base}, which customers&apos; phones may not reach.</p>}
           {single && <p className="break-all">{urls[0]}</p>}
           {single && <p>Replacing the code makes printed copies stop working.</p>}
         </div>

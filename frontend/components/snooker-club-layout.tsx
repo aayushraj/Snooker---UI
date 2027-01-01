@@ -1,14 +1,11 @@
 "use client"
 
 import * as React from "react"
-import { BarChart3, CreditCard, Home, LogOut, Settings, Table, Users, WifiOff } from "lucide-react"
+import { BarChart3, CreditCard, Home, LogOut, Menu, Settings, Table, Users, WifiOff } from "lucide-react"
 import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarHeader, SidebarInset, SidebarMenu,
-  SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarRail, SidebarTrigger, useSidebar,
-} from "@/components/ui/sidebar"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { BillingSection } from "@/components/billing-section"
 import { DashboardStats } from "@/components/dashboard-stats"
 import { ClubSettings } from "@/components/staff/club-settings"
@@ -19,71 +16,69 @@ import { TableManagement } from "@/components/table-management"
 import { TablesOverview } from "@/components/tables-overview"
 import { useLive, useServerClock } from "@/hooks/use-live"
 import { api, ApiError, type Board, type ClubInfo, type Me } from "@/lib/api"
+import { waiting } from "@/lib/board"
 
 const sections = [
-  { id: "dashboard", title: "Dashboard", icon: Home, permission: "SESSION.VIEW", view: DashboardStats },
   { id: "tables", title: "Tables", icon: Table, permission: "SESSION.VIEW", view: TablesOverview },
+  { id: "dashboard", title: "Dashboard", icon: Home, permission: "SESSION.VIEW", view: DashboardStats },
   { id: "billing", title: "Billing", icon: CreditCard, permission: "BILLING.VIEW", view: BillingSection },
   { id: "setup", title: "Tables & rates", icon: BarChart3, permission: "TABLE.MANAGE", view: TableManagement },
   { id: "users", title: "Users & access", icon: Users, permission: "USER.MANAGE", view: UsersAccess },
   { id: "settings", title: "Club settings", icon: Settings, permission: "SETTINGS.MANAGE", view: ClubSettings },
 ]
 
-/** Things waiting for a staff member, as unique keys so each is announced once. */
-const waiting = (board: Board | null) =>
-  (board?.tables ?? []).flatMap((t) => [
-    ...t.requests.map((r) => ({ key: `r${r.requestId}`, text: `${r.guestName || "A customer"} wants to play at ${t.label}` })),
-    ...(t.session?.stopRequestedAt ? [{ key: `s${t.session.sessionId}-${t.session.stopRequestedAt}`, text: `${t.label} wants to stop` }] : []),
-    ...(t.help ? [{ key: `h${t.help.helpRequestId}`, text: `${t.label} needs help` }] : []),
-  ])
+function WaitingCount({ count }: { count: number }) {
+  return (
+    count > 0 && (
+      <Badge className="bg-wait text-background hover:bg-wait" aria-label={`${count} waiting`}>
+        {count}
+      </Badge>
+    )
+  )
+}
 
-function Navigation({ items, current, onSelect, waitingCount, clubName }: {
+interface NavigationProps {
   items: typeof sections
   current: string
   onSelect: (id: string) => void
   waitingCount: number
-  clubName: string
-}) {
-  const { setOpenMobile } = useSidebar()
+}
+
+/** The sections in the top bar; on narrower screens they are in a menu. */
+function Navigation({ items, current, onSelect, waitingCount }: NavigationProps) {
   return (
-    <Sidebar>
-      <SidebarHeader>
-        <div className="flex items-center gap-2 p-2">
-          <div className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-            <Table className="size-4" />
-          </div>
-          <span className="truncate font-semibold">{clubName}</span>
-        </div>
-      </SidebarHeader>
-      <SidebarContent>
-        <SidebarGroup>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              {items.map((item) => (
-                <SidebarMenuItem key={item.id}>
-                  <SidebarMenuButton
-                    isActive={current === item.id}
-                    onClick={() => {
-                      onSelect(item.id)
-                      setOpenMobile(false)
-                    }}
-                  >
-                    <item.icon />
-                    <span>{item.title}</span>
-                    {item.id === "tables" && waitingCount > 0 && (
-                      <Badge variant="destructive" className="ml-auto text-white" aria-label={`${waitingCount} waiting`}>
-                        {waitingCount}
-                      </Badge>
-                    )}
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ))}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-      </SidebarContent>
-      <SidebarRail />
-    </Sidebar>
+    <>
+      <nav aria-label="Main" className="hidden gap-1 xl:flex">
+        {items.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            aria-current={current === item.id ? "page" : undefined}
+            onClick={() => onSelect(item.id)}
+            className={`flex h-14 items-center gap-2 border-b-2 px-3 text-[15px] ${current === item.id ? "border-ring font-semibold" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+          >
+            {item.title}
+            {item.id === "tables" && <WaitingCount count={waitingCount} />}
+          </button>
+        ))}
+      </nav>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="outline" className="h-11 xl:hidden">
+            <Menu className="size-4" /> Menu
+            <WaitingCount count={waitingCount} />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="min-w-52">
+          {items.map((item) => (
+            <DropdownMenuItem key={item.id} className="h-11 text-base" aria-current={current === item.id ? "page" : undefined} onSelect={() => onSelect(item.id)}>
+              <item.icon />
+              <span className={current === item.id ? "font-semibold" : ""}>{item.title}</span>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </>
   )
 }
 
@@ -127,27 +122,26 @@ export function SnookerClubLayout({ me, club, reloadClub, onLogout, onLoginExpir
   const View = items.find((s) => s.id === current)?.view
   return (
     <StaffContext.Provider value={{ me, club, board, now, can, reloadBoard, reloadClub, openInvoice: setInvoiceId, version }}>
-      <SidebarProvider>
-        <Navigation items={items} current={current ?? ""} onSelect={setCurrent} waitingCount={waiting(board).length} clubName={club.name || "Snooker Club"} />
-        <SidebarInset className="min-w-0">
-          <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
-            <SidebarTrigger className="-ml-1" />
-            <span className="ml-auto truncate text-sm text-muted-foreground">
-              {me.fullName} · {me.roles.join(", ")}
-            </span>
-            <Button variant="ghost" size="sm" onClick={onLogout}>
-              <LogOut className="size-4" /> Log out
-            </Button>
-          </header>
-          {!connected && mayView && (
-            <p role="status" className="flex items-center justify-center gap-2 bg-amber-100 p-2 text-sm text-amber-900">
-              <WifiOff className="size-4" /> Live updates are off. Reconnecting; what you see may be out of date.
-            </p>
-          )}
-          <div className="p-4 md:p-6">{View ? <View /> : <p className="text-muted-foreground">Your account has no access yet. Ask your manager.</p>}</div>
-        </SidebarInset>
-        {invoiceId !== null && <InvoiceDialog invoiceId={invoiceId} onClose={() => setInvoiceId(null)} />}
-      </SidebarProvider>
+      <header className="sticky top-0 z-30 flex min-h-14 items-center gap-3 border-b bg-background/75 px-4 backdrop-blur-lg md:px-8">
+        <span className="mr-auto flex min-w-0 items-center gap-2.5">
+          <span aria-hidden="true" className="size-6 shrink-0 rounded-full bg-[radial-gradient(circle_at_35%_28%,#ee9a8e_0_12%,#b32d22_30%)]" />
+          <span className="truncate font-display text-xl font-semibold">{club.name || "Snooker Club"}</span>
+        </span>
+        <Navigation items={items} current={current ?? ""} onSelect={setCurrent} waitingCount={waiting(board).length} />
+        <span className="hidden max-w-56 truncate text-sm text-muted-foreground sm:block">
+          {me.fullName} · {me.roles.join(", ")}
+        </span>
+        <Button variant="ghost" className="h-11 px-3" onClick={onLogout} aria-label="Log out">
+          <LogOut className="size-4" /> <span className="hidden sm:inline">Log out</span>
+        </Button>
+      </header>
+      {!connected && mayView && (
+        <p role="status" className="flex items-center justify-center gap-2 bg-wait/15 p-2 text-sm text-wait">
+          <WifiOff className="size-4" /> Live updates are off. Reconnecting; what you see may be out of date.
+        </p>
+      )}
+      <main className="mx-auto max-w-[1560px] p-4 md:p-8">{View ? <View /> : <p className="text-muted-foreground">Your account has no access yet. Ask your manager.</p>}</main>
+      {invoiceId !== null && <InvoiceDialog invoiceId={invoiceId} onClose={() => setInvoiceId(null)} />}
     </StaffContext.Provider>
   )
 }

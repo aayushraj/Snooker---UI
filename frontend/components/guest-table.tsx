@@ -2,8 +2,9 @@
 
 import * as React from "react"
 import { CircleHelp, WifiOff } from "lucide-react"
+import { Arena } from "@/components/arena"
+import { FlatTable } from "@/components/flat-table"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { InvoiceView } from "@/components/invoice-view"
@@ -23,7 +24,7 @@ export function GuestTable() {
 function Message({ title, text, children }: { title: string; text?: string; children?: React.ReactNode }) {
   return (
     <main className="mx-auto flex min-h-svh max-w-md flex-col items-center justify-center gap-3 p-6 text-center">
-      <h1 className="text-2xl font-bold">{title}</h1>
+      <h1 className="font-display text-3xl font-semibold">{title}</h1>
       {text && <p className="text-muted-foreground">{text}</p>}
       {children}
     </main>
@@ -73,37 +74,42 @@ function Visit({ code }: { code: string }) {
   const playing = session?.status === 1
   const showBill = !playing && request?.status !== 1 && session && invoice && dismissed !== key
 
+  const closed = table.state === "outOfService" && !playing && !showBill && request?.status !== 1
+
   let content: React.ReactNode
-  if (playing) content = <Playing session={session} now={now} busy={busy} onStop={() => send("request-stop")} />
-  else if (request?.status === 1)
+  let status: { text: string; color: string }
+  if (playing) {
+    status = session.stopRequestedAt ? { text: "Stopping", color: "text-stop" } : { text: "Playing", color: "" }
+    content = <Playing session={session} now={now} busy={busy} onStop={() => send("request-stop")} />
+  } else if (request?.status === 1) {
+    status = { text: "Waiting", color: "text-wait" }
     content = (
-      <Card>
-        <CardContent className="pt-6 space-y-4 text-center">
-          <h2 className="text-xl font-semibold">Waiting for the staff</h2>
+      <>
+        <div>
+          <h2 className="font-display text-2xl font-semibold">Waiting for the staff</h2>
           <p className="text-muted-foreground">
             We asked the staff to start {request.tableLabel}. Your time has not started. This page changes by itself when they answer.
           </p>
-          <Button variant="outline" size="lg" className="w-full" disabled={busy} onClick={() => void send("cancel-request")}>
-            Cancel my request
-          </Button>
-        </CardContent>
-      </Card>
+        </div>
+        <Button variant="outline" className={big} disabled={busy} onClick={() => void send("cancel-request")}>
+          Cancel my request
+        </Button>
+      </>
     )
-  else if (showBill)
+  } else if (showBill) {
+    const paid = invoice.status === 3
+    status = paid ? { text: "Paid", color: "text-free" } : { text: "To pay", color: "text-wait" }
     content = (
       <>
-        <Card>
-          <CardContent className="pt-6 space-y-4">
-            <h2 className="text-center text-xl font-semibold">{invoice.status === 3 ? "Thank you for playing" : "Please pay at the counter"}</h2>
-            <InvoiceView invoice={invoice} />
-          </CardContent>
-        </Card>
-        <Button variant="outline" size="lg" className="w-full" onClick={() => setDismissed(key)}>
+        <h2 className="font-display text-2xl font-semibold">{paid ? "Thank you for playing" : "Please pay at the counter"}</h2>
+        <InvoiceView invoice={invoice} />
+        <Button variant="outline" className={big} onClick={() => setDismissed(key)}>
           Play again
         </Button>
       </>
     )
-  else {
+  } else {
+    status = table.state === "available" ? { text: "Free", color: "text-free" } : { text: table.state === "occupied" ? "In use" : "Closed", color: "" }
     const notice =
       dismissed === key ? null
       : request?.status === 3 ? { title: "The staff could not start your game", text: request.decisionReason }
@@ -113,7 +119,7 @@ function Visit({ code }: { code: string }) {
     content = (
       <>
         {notice && (
-          <div role="status" className="rounded-lg bg-amber-100 p-4 text-amber-900">
+          <div role="status" className="rounded-xl bg-wait/15 p-4 text-wait">
             <p className="font-semibold">{notice.title}</p>
             {notice.text && <p>{notice.text}</p>}
           </div>
@@ -123,24 +129,37 @@ function Visit({ code }: { code: string }) {
     )
   }
 
+  // The table fills whatever height the glass panel below leaves free.
   return (
-    <main className="mx-auto flex min-h-svh max-w-md flex-col gap-4 p-4 pb-8">
-      <header className="pt-4 text-center">
-        <p className="text-muted-foreground">{view.club.name || "Snooker Club"}</p>
-        <h1 className="text-3xl font-bold">{((playing || showBill) && session.tableLabel) || table.label}</h1>
-      </header>
-      {(!connected || error) && (
-        <p role="status" className="flex items-center justify-center gap-2 rounded-lg bg-amber-100 p-2 text-sm text-amber-900">
-          <WifiOff className="size-4" /> Reconnecting… This may be out of date.
-        </p>
-      )}
-      {content}
-      <Button variant="ghost" size="lg" className="mt-auto" disabled={busy} onClick={() => void send("help", undefined, "The staff have been told")}>
-        <CircleHelp className="size-5" /> Ask the staff for help
-      </Button>
+    <main className="mx-auto flex min-h-svh max-w-md flex-col">
+      <div className="relative min-h-96 flex-1">
+        {closed ? <FlatTable look="closed" className="absolute inset-x-6 top-1/2 w-[calc(100%-3rem)] -translate-y-1/3" /> : <Arena inPlay={playing || !!showBill} controls={!showBill} />}
+        <div className="pointer-events-none absolute inset-x-0 top-0 bg-gradient-to-b from-background from-65% to-transparent p-5 pb-16">
+          <header className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="truncate text-[15px] text-muted-foreground">{view.club.name || "Snooker Club"}</p>
+              <h1 className="font-display text-4xl font-semibold leading-tight">{((playing || showBill) && session.tableLabel) || table.label}</h1>
+            </div>
+            <span className={`glass shrink-0 rounded-full px-3.5 py-1 text-[15px] font-semibold ${status.color}`}>{status.text}</span>
+          </header>
+          {(!connected || error) && (
+            <p role="status" className="mt-2 flex items-center justify-center gap-2 rounded-xl bg-wait/15 p-2 text-sm text-wait">
+              <WifiOff className="size-4" /> Reconnecting… This may be out of date.
+            </p>
+          )}
+        </div>
+      </div>
+      <section className="glass relative -mt-12 flex flex-col gap-4 rounded-t-[28px] border-b-0 px-5 pb-4 pt-5">
+        {content}
+        <Button variant="ghost" size="lg" className="-mt-2 text-base" disabled={busy} onClick={() => void send("help", undefined, "The staff have been told")}>
+          <CircleHelp className="size-5" /> Ask the staff for help
+        </Button>
+      </section>
     </main>
   )
 }
+
+const big = "h-[54px] w-full rounded-2xl text-lg font-semibold"
 
 function Landing({ view, busy, onPlay, onConnect }: {
   view: GuestView
@@ -154,41 +173,37 @@ function Landing({ view, busy, onPlay, onConnect }: {
   const { table } = view
   return (
     <>
-      <Card>
-        <CardContent className="pt-6 space-y-4">
-          <div className="text-center">
-            <h2 className="text-xl font-semibold">
-              {table.state === "available" ? "This table is free" : table.state === "occupied" ? "This table is being used" : "This table is out of service"}
-            </h2>
-            {table.state !== "outOfService" && (
-              <p className="mt-1 text-muted-foreground">
-                {rateText(table)}
-                <br />
-                {minimumText(table)}
-              </p>
-            )}
-            {table.state !== "available" && <p className="mt-2">Please ask the staff for another table.</p>}
+      <div>
+        <h2 className="font-display text-2xl font-semibold">
+          {table.state === "available" ? "This table is free" : table.state === "occupied" ? "This table is being used" : "This table is out of service"}
+        </h2>
+        {table.state !== "outOfService" && (
+          <p className="text-muted-foreground">
+            {rateText(table)}
+            <br />
+            {minimumText(table)}
+          </p>
+        )}
+        {table.state !== "available" && <p className="mt-2">Please ask the staff for another table.</p>}
+      </div>
+      {table.state === "available" && (
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault()
+            onPlay(name)
+          }}
+        >
+          <div className="space-y-2">
+            <Label htmlFor="name">Your name (optional)</Label>
+            <Input id="name" className="h-12 bg-background/60 text-base md:text-base" maxLength={100} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} />
           </div>
-          {table.state === "available" && (
-            <form
-              className="space-y-3"
-              onSubmit={(e) => {
-                e.preventDefault()
-                onPlay(name)
-              }}
-            >
-              <div className="space-y-2">
-                <Label htmlFor="name">Your name (optional)</Label>
-                <Input id="name" className="h-11 text-base" maxLength={100} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} />
-              </div>
-              <Button type="submit" size="lg" className="h-12 w-full text-base" disabled={busy}>
-                Ask to play
-              </Button>
-              <p className="text-center text-sm text-muted-foreground">Your time starts when the staff say yes.</p>
-            </form>
-          )}
-        </CardContent>
-      </Card>
+          <Button type="submit" className={big} disabled={busy}>
+            <span className="truncate">Play on {table.label}</span>
+          </Button>
+          <p className="text-center text-[15px] text-muted-foreground">Your time starts when the staff say yes.</p>
+        </form>
+      )}
       {table.state === "occupied" &&
         (hasCode ? (
           <form
@@ -200,9 +215,9 @@ function Landing({ view, busy, onPlay, onConnect }: {
           >
             <div className="flex-1 space-y-2">
               <Label htmlFor="link">Code from the staff</Label>
-              <Input id="link" className="h-11 text-base" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required value={linkCode} onChange={(e) => setLinkCode(e.target.value)} />
+              <Input id="link" className="h-12 bg-background/60 text-base md:text-base" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required value={linkCode} onChange={(e) => setLinkCode(e.target.value)} />
             </div>
-            <Button type="submit" size="lg" className="h-11" disabled={busy}>
+            <Button type="submit" size="lg" className="h-12" disabled={busy}>
               Connect
             </Button>
           </form>
@@ -220,61 +235,49 @@ function Playing({ session: s, now, busy, onStop }: { session: GuestSession; now
   const stopped = s.stopRequestedAt
   return (
     <>
-      <Card>
-        <CardContent className="pt-6 space-y-4 text-center">
+      <div>
+        <div className="flex flex-wrap items-end justify-between gap-x-3">
           <div>
             <p className="text-muted-foreground">Time played</p>
-            <p className="font-mono text-5xl font-bold tabular-nums" data-testid="timer">
+            <p className="font-display text-[56px] font-semibold leading-none tabular-nums" data-testid="timer">
               {duration(s.startTime, stopped ? new Date(stopped).getTime() : now)}
             </p>
-            <p className="text-sm text-muted-foreground">Started at {clockTime(s.startTime)}</p>
           </div>
-          <div className="rounded-lg bg-muted p-3">
-            <p className="text-sm text-muted-foreground">Estimate so far</p>
-            <p className="text-2xl font-semibold tabular-nums">{money(s.estimatedCharge ?? 0)}</p>
-            <p className="text-sm text-muted-foreground">
-              {rateText(s)}
-              <br />
-              {minimumText(s)}
-              {s.chargeBlockMinutes > 1 && (
-                <>
-                  <br />
-                  Time is charged in blocks of {s.chargeBlockMinutes} minutes
-                </>
-              )}
-            </p>
+          <div className="text-right">
+            <p className="text-muted-foreground">Estimate so far</p>
+            <p className="font-display text-3xl font-semibold leading-tight tabular-nums">{money(s.estimatedCharge ?? 0)}</p>
           </div>
-          {stopped && (
-            <div role="status" className="rounded-lg bg-amber-100 p-3 text-amber-900">
-              <p className="font-semibold">Waiting for the staff</p>
-              <p className="text-sm">You asked to stop at {clockTime(stopped)}. The staff will confirm and make your bill.</p>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-      {!stopped &&
-        (asking ? (
-          <Card>
-            <CardContent className="pt-6 space-y-3 text-center">
-              <p className="font-semibold">Stop playing now?</p>
-              <div className="grid grid-cols-2 gap-2">
-                <Button size="lg" variant="outline" onClick={() => setAsking(false)}>
-                  Keep playing
-                </Button>
-                <Button size="lg" variant="destructive" disabled={busy} onClick={() => {
-                  setAsking(false)
-                  onStop()
-                }}>
-                  Yes, stop
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        ) : (
-          <Button size="lg" className="h-12 w-full text-base" onClick={() => setAsking(true)}>
-            Ask to stop
-          </Button>
-        ))}
+        </div>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Started at {clockTime(s.startTime)}. {rateText(s)}. {minimumText(s)}.
+          {s.chargeBlockMinutes > 1 && ` Time is charged in blocks of ${s.chargeBlockMinutes} minutes.`}
+        </p>
+      </div>
+      {stopped ? (
+        <div role="status" className="rounded-xl bg-wait/15 p-3 text-wait">
+          <p className="font-semibold">Waiting for the staff</p>
+          <p className="text-sm">You asked to stop at {clockTime(stopped)}. The staff will confirm and make your bill.</p>
+        </div>
+      ) : asking ? (
+        <div className="space-y-3">
+          <p className="text-lg font-semibold">Stop playing now?</p>
+          <div className="grid grid-cols-2 gap-3">
+            <Button variant="outline" className={big} onClick={() => setAsking(false)}>
+              Keep playing
+            </Button>
+            <Button variant="destructive" className={big} disabled={busy} onClick={() => {
+              setAsking(false)
+              onStop()
+            }}>
+              Yes, stop
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <Button className={big} onClick={() => setAsking(true)}>
+          Ask to stop
+        </Button>
+      )}
     </>
   )
 }

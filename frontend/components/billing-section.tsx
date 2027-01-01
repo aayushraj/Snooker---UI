@@ -12,10 +12,10 @@ import { api, type InvoiceSummary, invoiceStatuses } from "@/lib/api"
 import { dateTime, money } from "@/lib/format"
 
 const colors: Record<number, string> = {
-  1: "bg-red-100 text-red-900",
-  2: "bg-amber-100 text-amber-900",
-  3: "bg-green-100 text-green-900",
-  4: "bg-gray-200 text-gray-800",
+  1: "bg-stop/15 text-stop hover:bg-stop/15",
+  2: "bg-wait/15 text-wait hover:bg-wait/15",
+  3: "bg-free/15 text-free hover:bg-free/15",
+  4: "bg-white/10 text-muted-foreground hover:bg-white/10",
 }
 
 export function BillingSection() {
@@ -43,7 +43,7 @@ export function BillingSection() {
       ) : invoices.length === 0 ? (
         <p className="rounded-lg border border-dashed p-8 text-center text-muted-foreground">{tab === "open" ? "Everything is paid." : "No bills yet."}</p>
       ) : (
-        <div className="rounded-lg border">
+        <div className="glass overflow-hidden rounded-2xl">
           <Table>
             <TableHeader>
               <TableRow>
