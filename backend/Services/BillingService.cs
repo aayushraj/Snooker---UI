@@ -1,162 +1,74 @@
-using System.Data;
-using Dapper;
-using SnookerClubApi.Data;
+using SnookerClubApi.Auth;
+using SnookerClubApi.Infrastructure;
 using SnookerClubApi.Models;
+using SnookerClubApi.Realtime;
 using SnookerClubApi.Repositories;
 
-namespace SnookerClubApi.Services
+namespace SnookerClubApi.Services;
+
+public class BillingService(Db db, InvoiceRepository invoices, SettingRepository settings, AuditRepository audit, Notifier notifier, TimeProvider time)
 {
-    public class BillingService : IBillingService
+    /// <summary>Creates the bill for a stopped session. Runs inside the caller's transaction.</summary>
+    public async Task<int> CreateForSession(TableSession session, string tableLabel, Charge charge, DateTime now, int by)
     {
-        private readonly IBillRepository _billRepository;
-        private readonly IDbConnectionFactory _connectionFactory;
+        var taxRate = await settings.GetNumber(SettingRepository.TaxRate);
+        var tax = ChargeCalculator.Money(charge.Amount * taxRate / 100);
+        var number = await settings.NextNumber("INVOICE");
+        var invoiceId = await invoices.Create(number, session.CustomerId, now, charge.Amount, taxRate, tax, by);
 
-        public BillingService(IBillRepository billRepository, IDbConnectionFactory connectionFactory)
+        var description = $"{tableLabel}: played {charge.PlayedMinutes} min";
+        if (charge.MinimumApplied) description += " (minimum charge)";
+        else if (charge.BilledMinutes != charge.PlayedMinutes) description += $", billed {charge.BilledMinutes} min";
+        await invoices.AddTableLine(invoiceId, session.SessionId, description, charge.Amount, by);
+        await audit.Write("Invoices", invoiceId, AuditAction.Insert, new { number, subTotal = charge.Amount, tax }, by);
+
+        if (charge.Amount + tax == 0) await invoices.SetStatus(invoiceId, InvoiceStatus.Paid, by); // nothing to pay
+        return invoiceId;
+    }
+
+    public async Task<object> Details(int invoiceId)
+    {
+        var invoice = await invoices.Find(invoiceId) ?? throw AppException.NotFound("Bill not found.");
+        return new
         {
-            _billRepository = billRepository;
-            _connectionFactory = connectionFactory;
-        }
-
-        public async Task<IEnumerable<Bill>> GetAllBillsAsync()
-        {
-            return await _billRepository.GetAllAsync();
-        }
-
-        public async Task<Bill?> GetBillByIdAsync(int id)
-        {
-            return await _billRepository.GetByIdAsync(id);
-        }
-
-        public async Task<Bill> CreateBillAsync(Bill bill)
-        {
-            return await _billRepository.CreateAsync(bill);
-        }
-
-        public async Task<Bill> UpdateBillAsync(Bill bill)
-        {
-            return await _billRepository.UpdateAsync(bill);
-        }
-
-        public async Task<bool> DeleteBillAsync(int id)
-        {
-            return await _billRepository.DeleteAsync(id);
-        }
-
-        public async Task<IEnumerable<Bill>> GetBillsByCustomerIdAsync(int customerId)
-        {
-            return await _billRepository.GetByCustomerIdAsync(customerId);
-        }
-
-        public async Task<Bill?> GetPendingBillBySessionIdAsync(int sessionId)
-        {
-            return await _billRepository.GetPendingBillBySessionIdAsync(sessionId);
-        }
-
-        public async Task<Bill> GenerateBillForSessionAsync(int sessionId, string paymentMethod)
-        {
-            using var connection = _connectionFactory.CreateConnection();
-            connection.Open();
-
-            // Get session details
-            var sessionSql = @"
-                SELECT s.*, t.HourlyRate, c.MembershipPlan, c.Name as CustomerName, c.Phone as CustomerPhone
-                FROM Sessions s
-                LEFT JOIN Tables t ON s.TableId = t.Id
-                LEFT JOIN Customers c ON s.CustomerId = c.Id
-                WHERE s.Id = @SessionId";
-
-            var session = await connection.QueryFirstOrDefaultAsync<dynamic>(sessionSql, new { SessionId = sessionId });
-            if (session == null)
-                throw new InvalidOperationException("Session not found");
-
-            // Calculate session amount
-            var sessionAmount = await CalculateSessionAmountAsync(sessionId);
-            
-            // Calculate membership discount
-            var membershipDiscount = await CalculateMembershipDiscountAsync(session.CustomerId, sessionAmount);
-            
-            var subTotal = sessionAmount;
-            var discountAmount = membershipDiscount;
-            var taxAmount = subTotal * 0.10m; // 10% tax
-            var totalAmount = subTotal - discountAmount + taxAmount;
-
-            var bill = new Bill
+            invoice.InvoiceId, invoice.InvoiceNumber, invoice.InvoiceDate, invoice.CustomerName, invoice.TableLabel, invoice.Status,
+            invoice.SubTotal, invoice.DiscountTotal, invoice.TaxRate, invoice.TaxAmount, invoice.RoundOff, invoice.TotalAmount,
+            invoice.PaidAmount, invoice.Due,
+            Lines = await invoices.Lines(invoiceId), Payments = await invoices.Payments(invoiceId),
+            Club = new
             {
-                SessionId = sessionId,
-                CustomerId = session.CustomerId,
-                CustomerName = session.CustomerName ?? "Walk-in Customer",
-                CustomerPhone = session.CustomerPhone ?? "",
-                SubTotal = subTotal,
-                DiscountAmount = discountAmount,
-                TaxAmount = taxAmount,
-                TotalAmount = totalAmount,
-                PaymentMethod = paymentMethod,
-                Status = "pending",
-                MembershipPlan = session.MembershipPlan,
-                MembershipDiscount = membershipDiscount
-            };
+                Name = await settings.Get(SettingRepository.ClubName), Address = await settings.Get(SettingRepository.ClubAddress),
+                PanVat = await settings.Get(SettingRepository.ClubPanVat),
+            },
+        };
+    }
 
-            return await _billRepository.CreateAsync(bill);
-        }
+    public async Task Pay(int invoiceId, int method, decimal amount, string? reference, CurrentUser me)
+    {
+        if (method is < 1 or > 4) throw AppException.Invalid("Choose how the customer paid.");
+        if (amount <= 0 || amount != ChargeCalculator.Money(amount)) throw AppException.Invalid("Enter a valid amount.");
+        reference = Text.Optional(reference, "Reference", 50);
 
-        public async Task<Bill> PayBillAsync(int billId, string paymentMethod)
+        await db.InTransaction(async () =>
         {
-            var bill = await _billRepository.GetByIdAsync(billId);
-            if (bill == null)
-                throw new InvalidOperationException("Bill not found");
+            await invoices.Lock(invoiceId);
+            var invoice = await invoices.Find(invoiceId) ?? throw AppException.NotFound("Bill not found.");
+            if (invoice.Status is not (InvoiceStatus.Unpaid or InvoiceStatus.PartlyPaid)) throw AppException.Conflict("This bill is already settled.");
+            if (amount > invoice.Due) throw AppException.Invalid($"Only {invoice.Due:0.00} is left to pay.");
+            var paymentId = await invoices.AddPayment(invoiceId, method, amount, reference, time.Now(), me.UserId);
+            await invoices.SetStatus(invoiceId, amount == invoice.Due ? InvoiceStatus.Paid : InvoiceStatus.PartlyPaid, me.UserId);
+            await audit.Write("Payments", paymentId, AuditAction.Insert, new { invoice.InvoiceNumber, method, amount }, me.UserId);
+        });
 
-            bill.Status = "paid";
-            bill.PaymentMethod = paymentMethod;
-            bill.PaidDate = DateTime.UtcNow;
+        if (await db.First<int?>("SELECT TOP 1 s.TableId FROM InvoiceLines l JOIN TableSessions s ON s.SessionId = l.SessionId WHERE l.InvoiceId = @invoiceId", new { invoiceId }) is { } tableId)
+            await notifier.Changed(tableId);
+    }
 
-            return await _billRepository.UpdateAsync(bill);
-        }
-
-        public async Task<decimal> CalculateSessionAmountAsync(int sessionId)
-        {
-            using var connection = _connectionFactory.CreateConnection();
-            var sql = @"
-                SELECT s.*, t.HourlyRate
-                FROM Sessions s
-                LEFT JOIN Tables t ON s.TableId = t.Id
-                WHERE s.Id = @SessionId";
-
-            var session = await connection.QueryFirstOrDefaultAsync<dynamic>(sql, new { SessionId = sessionId });
-            if (session == null)
-                return 0;
-
-            var startTime = session.StartTime;
-            var endTime = session.EndTime ?? DateTime.UtcNow;
-            var pausedTime = session.PausedTime;
-
-            var totalMinutes = (endTime - startTime).TotalMinutes - pausedTime;
-            var hours = Math.Ceiling(totalMinutes / 60.0);
-            var amount = (decimal)hours * session.HourlyRate;
-
-            return Math.Max(amount, 0);
-        }
-
-        public async Task<decimal> CalculateMembershipDiscountAsync(int customerId, decimal amount)
-        {
-            using var connection = _connectionFactory.CreateConnection();
-            var sql = @"
-                SELECT mp.DiscountPercentage
-                FROM Customers c
-                LEFT JOIN CustomerMemberships cm ON c.Id = cm.CustomerId
-                LEFT JOIN MembershipPlans mp ON cm.MembershipPlanId = mp.Id
-                WHERE c.Id = @CustomerId 
-                AND cm.IsActive = 1 
-                AND cm.ExpiryDate > GETDATE()
-                AND mp.IsActive = 1";
-
-            var discountPercentage = await connection.QueryFirstOrDefaultAsync<decimal?>(sql, new { CustomerId = customerId });
-            
-            if (discountPercentage.HasValue)
-            {
-                return amount * (discountPercentage.Value / 100);
-            }
-
-            return 0;
-        }
+    /// <summary>Today in the club's own time zone.</summary>
+    public async Task<DaySummary> Today()
+    {
+        var zone = TimeZoneInfo.FindSystemTimeZoneById(await settings.Get(SettingRepository.TimeZone) ?? "UTC");
+        var midnight = TimeZoneInfo.ConvertTimeFromUtc(time.Now(), zone).Date;
+        return await invoices.Summary(TimeZoneInfo.ConvertTimeToUtc(midnight, zone), TimeZoneInfo.ConvertTimeToUtc(midnight.AddDays(1), zone));
     }
 }

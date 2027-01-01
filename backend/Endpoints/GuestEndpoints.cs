@@ -1,0 +1,44 @@
+using SnookerClubApi.Infrastructure;
+using SnookerClubApi.Services;
+
+namespace SnookerClubApi.Endpoints;
+
+/// <summary>Open to customers. A cookie identifies the phone; nothing here accepts a session or customer id.</summary>
+public static class GuestEndpoints
+{
+    private const string Cookie = "sc_guest";
+
+    public record PlayInput(string? Name);
+    public record ConnectInput(string? Code);
+
+    public static void MapGuest(this IEndpointRouteBuilder api)
+    {
+        var group = api.MapGroup("/guest/{code}").RequireRateLimiting("guest");
+
+        group.MapGet("/", async (string code, HttpContext http, GuestService guests) =>
+            await guests.View(code, await guests.Device(http.Request.Cookies[Cookie])));
+
+        group.MapPost("/request", async (string code, PlayInput input, HttpContext http, GuestService guests) =>
+            await guests.RequestToPlay(code, await DeviceOrNew(http, guests), input.Name));
+
+        group.MapPost("/cancel-request", async (HttpContext http, GuestService guests) => await guests.CancelRequest(await KnownDevice(http, guests)));
+        group.MapPost("/request-stop", async (HttpContext http, GuestService guests) => await guests.RequestStop(await KnownDevice(http, guests)));
+        group.MapPost("/help", async (string code, GuestService guests) => await guests.AskForHelp(code));
+        group.MapPost("/connect", async (string code, ConnectInput input, HttpContext http, GuestService guests) =>
+            await guests.ConnectPhone(code, await DeviceOrNew(http, guests), input.Code));
+    }
+
+    private static async Task<int> KnownDevice(HttpContext http, GuestService guests) =>
+        await guests.Device(http.Request.Cookies[Cookie]) ?? throw AppException.Forbidden("This phone is not connected to a game.");
+
+    private static async Task<int> DeviceOrNew(HttpContext http, GuestService guests)
+    {
+        if (await guests.Device(http.Request.Cookies[Cookie]) is { } known) return known;
+        var (id, token) = await guests.NewDevice();
+        http.Response.Cookies.Append(Cookie, token, new CookieOptions
+        {
+            HttpOnly = true, SameSite = SameSiteMode.Lax, Secure = http.Request.IsHttps, MaxAge = GuestService.DeviceLifetime,
+        });
+        return id;
+    }
+}

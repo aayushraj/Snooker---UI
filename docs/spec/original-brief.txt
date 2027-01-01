@@ -1,0 +1,66 @@
+Yes I completely agree with you. The logics needs to be discussed with you. A customer,whos wants to play snooker, comes in, 
+but he may also not want to play due to reasons like no any available tables. So, customer sits, waits and may order foods meals, drinks, etc.  
+No customer leaves. Pays for the orders and leaves. Another one comes and finds a table is now free and asks the user(the one in the couter 
+with this system) to assign the snooker table. User asks name or number of the customer, the customer is not subject to tell the details. 
+The user ask like do you want a membership? Customer may not want so he becomes a walk in customer. For more benefits customer can upgrade the plans. 
+Plans include discounts or vouchers. or could be anything in future. 
+If he is a walkin customer, the tables session is now started. 
+
+This is the vital part as the transcation are more focused here as this is Snooker management system. Whenever the session starts, table is assigned with 
+minimum rate acc to Time or Amount configured by admin. so customer has to pay the minimum amount or the amount as per the minimum Time.
+the customer plays and after a while ask for stoppage of the session. User stops the session and gets a confirmation prompt and confirms stoppage. 
+The bill is then generated after stopiing the time. a window comes with invoice for the table.the customer has also ordered a cold drink. 
+The customer pays and the user completes the transaction. Bill is generated and provided to the customer. The customer leaves happily and another session starts.
+
+
+
+
+Another customer with membership to his account comes to play and then finishes session. The customer has membership and as per the membership 
+he gets the discount or vouchers. With this membership plan, customer can get voucher or schemes with the number of times he has played. when a number reaches
+the particular customer gets award with a couchers, codes or discounts. this is a scheme level. Hence, system tracks the customers record 
+to award them. There can be schemes not just to customers but to Employees or the Plans. It could be bonus, discounts, vouvhers, tickets, etc. 
+Admins should configures these settings. also customer may ask if it may apply with the foods. but the scheme is only applied to tbales. There can schemes for foods as well.
+Hence, as configurable. 
+
+So customer should fill the KYCs to enjou these memberships schemes. so membership is according to the schemes they are assigned with. which are membership schemes. It is expirable. 
+Memberships default character is to give discuount which means it will have a schme discount of percentage or flat. and another scheme sociunt as well. Membership plans
+has one default discount and another one according to the scheme. So admin can set the number of schemes applied to the plan and select accordingly. 
+Walkin customer is also a member of WalkIn plan. where the default scheme is also discount since every customer has to be in a membership plan with default discount of 0.
+
+Another customer calls the club and ask for the table availability. If available, customer can reserve the table. the user creates customer if new or selects if already a member. 
+Customer then comes and confirms he is the caller and starts the session.
+and the whole cycle is the same as above. pays the bills and leave.  but what if the user mistakenly starts the session. so user has to provde prompts to confirm. But if that is 
+also mistakely pressed, there should be an provision to cancel. the session with reason. the reason should be filled. no bills incurs for this. 
+
+Customer also can purchase clubs accessories ike Apparles, merchandises, gadgets, accesories like snnoker sticks, anything that applies with the games,etc. 
+ 
+
+
+So this basically customers playing snooker or having foods or playing and having food both, enjoyning snooker with memberhsip plans and reservation benefits. 
+
+Like i said earlier, schemes can be for any one, customer, employee   or memberships plan . Employees can also get benefits with Empoyee Memebreships. so memberships also has groups
+and should be configuratble by roles.
+
+Here comes UserAccounts section, user will have roles. there should also be heirarchy for this. and the roles should be configurable by admin. admin can also provide this confuguration roles to
+other users. so main is superadmin, then one administrator, the owners, and the staffs. super admin and admin has all roles by default. owner will be provided with roles for the applications only. 
+not creating administrator. he can create staffs only. 
+
+Owners also has its own system of prcurements. owner will procure snoker tables, sticks, chairs, furniture,etc, rquired things for the club. the procure . 
+the owner adds the stock to the system and then the user can configure those stocks to the related modules. so a stock management will also be there in the system.
+the accesories that the club sells will be from this section. hence a stock management to sales. 
+
+adding feaures to the clus management.
+-- Two players duel and players acheivement tracking.
+-- Loayalty points...
+--- club will aslo organise tournaments, so system should has a tournamenet making system as well with already existed customer or new customers or players can be 
+added to the tournament. the modules should also be able to make the tournament fixtures with winners getting ahead like in knowckout then quareter and then semis
+and the finale.
+
+keeing these aspects in the making of the system. you are the senior most developer. you should now think of a project plan and make steps to go though this system in dealine.
+
+
+
+
+
+
+give me prompt

@@ -1,154 +1,56 @@
-using System.Data;
-using Dapper;
-using SnookerClubApi.Data;
+using SnookerClubApi.Infrastructure;
 using SnookerClubApi.Models;
 
-namespace SnookerClubApi.Repositories
+namespace SnookerClubApi.Repositories;
+
+public class TableRepository(Db db)
 {
-    public class TableRepository : ITableRepository
-    {
-        private readonly IDbConnectionFactory _connectionFactory;
+    private const string Select = """
+        SELECT t.*, r.RateName, r.RatePerMinute, r.MinimumType, r.MinimumMinutes, r.MinimumAmount
+        FROM SnookerTables t JOIN TableRates r ON r.TableRateId = t.TableRateId WHERE t.Status <> 0
+        """;
 
-        public TableRepository(IDbConnectionFactory connectionFactory)
-        {
-            _connectionFactory = connectionFactory;
-        }
+    public Task<List<SnookerTable>> List() =>
+        db.Query<SnookerTable>($"{Select} ORDER BY LEN(t.TableNumber), t.TableNumber");
 
-        public async Task<IEnumerable<Table>> GetAllAsync()
-        {
-            using var connection = _connectionFactory.CreateConnection();
-            var sql = @"
-                SELECT t.*,
-                       s.Id as SessionId, s.CustomerName, s.CustomerPhone, s.MembershipPlan,
-                       s.StartTime, s.PausedTime, s.TotalAmount, s.Discount,
-                       r.Id as ReservationId, r.CustomerName as ReservationCustomerName,
-                       r.CustomerPhone as ReservationCustomerPhone, r.ReservationTime, r.Duration
-                FROM Tables t
-                LEFT JOIN Sessions s ON t.Id = s.TableId AND s.Status = 'active'
-                LEFT JOIN Reservations r ON t.Id = r.TableId AND r.Status = 'active'
-                ORDER BY t.Id";
+    public Task<SnookerTable?> Find(int tableId) =>
+        db.First<SnookerTable>($"{Select} AND t.TableId = @tableId", new { tableId });
 
-            var tableDictionary = new Dictionary<int, Table>();
+    public Task<SnookerTable?> FindByQr(string code) =>
+        db.First<SnookerTable>($"{Select} AND t.QrCode = @code", new { code });
 
-            await connection.QueryAsync<Table, Session, Reservation, Table>(
-                sql,
-                (table, session, reservation) =>
-                {
-                    if (!tableDictionary.TryGetValue(table.Id, out var existingTable))
-                    {
-                        existingTable = table;
-                        tableDictionary.Add(table.Id, existingTable);
-                    }
+    public Task<int> Create(string number, string? name, int rateId, int status, string qrCode, int by) => db.Insert("""
+        INSERT INTO SnookerTables (TableNumber, TableName, TableRateId, Status, QrCode, CreatedBy, ModifiedBy)
+        VALUES (@number, @name, @rateId, @status, @qrCode, @by, @by)
+        """, new { number, name, rateId, status, qrCode, by });
 
-                    if (session != null)
-                    {
-                        existingTable.CurrentSession = session;
-                    }
+    public Task Update(int tableId, string number, string? name, int rateId, int status, int by) => db.Execute("""
+        UPDATE SnookerTables SET TableNumber = @number, TableName = @name, TableRateId = @rateId, Status = @status,
+            ModifiedBy = @by, ModifiedDate = SYSUTCDATETIME() WHERE TableId = @tableId AND Status <> 0
+        """, new { tableId, number, name, rateId, status, by });
 
-                    if (reservation != null)
-                    {
-                        existingTable.Reservation = reservation;
-                    }
+    public Task SetQrCode(int tableId, string qrCode, int by) => db.Execute(
+        "UPDATE SnookerTables SET QrCode = @qrCode, ModifiedBy = @by, ModifiedDate = SYSUTCDATETIME() WHERE TableId = @tableId",
+        new { tableId, qrCode, by });
 
-                    return existingTable;
-                },
-                splitOn: "SessionId,ReservationId");
+    // Rates
 
-            return tableDictionary.Values;
-        }
+    public Task<List<TableRate>> Rates() => db.Query<TableRate>("SELECT * FROM TableRates WHERE Status <> 0 ORDER BY RateName");
 
-        public async Task<Table?> GetByIdAsync(int id)
-        {
-            using var connection = _connectionFactory.CreateConnection();
-            var sql = @"
-                SELECT t.*,
-                       s.Id as SessionId, s.CustomerName, s.CustomerPhone, s.MembershipPlan,
-                       s.StartTime, s.PausedTime, s.TotalAmount, s.Discount,
-                       r.Id as ReservationId, r.CustomerName as ReservationCustomerName,
-                       r.CustomerPhone as ReservationCustomerPhone, r.ReservationTime, r.Duration
-                FROM Tables t
-                LEFT JOIN Sessions s ON t.Id = s.TableId AND s.Status = 'active'
-                LEFT JOIN Reservations r ON t.Id = r.TableId AND r.Status = 'active'
-                WHERE t.Id = @Id";
+    public Task<TableRate?> FindRate(int rateId) =>
+        db.First<TableRate>("SELECT * FROM TableRates WHERE TableRateId = @rateId AND Status <> 0", new { rateId });
 
-            Table? result = null;
-            await connection.QueryAsync<Table, Session, Reservation, Table>(
-                sql,
-                (table, session, reservation) =>
-                {
-                    if (result == null)
-                    {
-                        result = table;
-                    }
+    public Task<int> CreateRate(TableRate rate, int by) => db.Insert("""
+        INSERT INTO TableRates (RateName, RatePerMinute, MinimumType, MinimumMinutes, MinimumAmount, CreatedBy, ModifiedBy)
+        VALUES (@RateName, @RatePerMinute, @MinimumType, @MinimumMinutes, @MinimumAmount, @by, @by)
+        """, new { rate.RateName, rate.RatePerMinute, rate.MinimumType, rate.MinimumMinutes, rate.MinimumAmount, by });
 
-                    if (session != null)
-                    {
-                        result.CurrentSession = session;
-                    }
+    public Task UpdateRate(TableRate rate, int by) => db.Execute("""
+        UPDATE TableRates SET RateName = @RateName, RatePerMinute = @RatePerMinute, MinimumType = @MinimumType,
+            MinimumMinutes = @MinimumMinutes, MinimumAmount = @MinimumAmount, Status = @Status,
+            ModifiedBy = @by, ModifiedDate = SYSUTCDATETIME() WHERE TableRateId = @TableRateId
+        """, new { rate.TableRateId, rate.RateName, rate.RatePerMinute, rate.MinimumType, rate.MinimumMinutes, rate.MinimumAmount, rate.Status, by });
 
-                    if (reservation != null)
-                    {
-                        result.Reservation = reservation;
-                    }
-
-                    return result;
-                },
-                new { Id = id },
-                splitOn: "SessionId,ReservationId");
-
-            return result;
-        }
-
-        public async Task<Table> CreateAsync(Table table)
-        {
-            using var connection = _connectionFactory.CreateConnection();
-            var sql = @"
-                INSERT INTO Tables (Name, Status, Location, HourlyRate, CreatedDate, CreatedBy)
-                VALUES (@Name, @Status, @Location, @HourlyRate, @CreatedDate, @CreatedBy);
-                SELECT CAST(SCOPE_IDENTITY() as int)";
-
-            table.CreatedDate = DateTime.UtcNow;
-            table.CreatedBy = "system";
-            table.Id = await connection.QuerySingleAsync<int>(sql, table);
-            return table;
-        }
-
-        public async Task<Table> UpdateAsync(Table table)
-        {
-            using var connection = _connectionFactory.CreateConnection();
-            var sql = @"
-                UPDATE Tables
-                SET Name = @Name, Status = @Status, Location = @Location,
-                    HourlyRate = @HourlyRate, ModifiedDate = @ModifiedDate, ModifiedBy = @ModifiedBy
-                WHERE Id = @Id";
-
-            table.ModifiedDate = DateTime.UtcNow;
-            table.ModifiedBy = "system";
-            await connection.ExecuteAsync(sql, table);
-            return table;
-        }
-
-        public async Task<bool> DeleteAsync(int id)
-        {
-            using var connection = _connectionFactory.CreateConnection();
-            var sql = "DELETE FROM Tables WHERE Id = @Id";
-            var rowsAffected = await connection.ExecuteAsync(sql, new { Id = id });
-            return rowsAffected > 0;
-        }
-
-        public async Task<IEnumerable<Table>> GetAvailableTablesAsync()
-        {
-            using var connection = _connectionFactory.CreateConnection();
-            var sql = "SELECT * FROM Tables WHERE Status = 'available' ORDER BY Id";
-            return await connection.QueryAsync<Table>(sql);
-        }
-
-        public async Task<bool> UpdateStatusAsync(int id, string status)
-        {
-            using var connection = _connectionFactory.CreateConnection();
-            var sql = "UPDATE Tables SET Status = @Status, ModifiedDate = @ModifiedDate, ModifiedBy = @ModifiedBy WHERE Id = @Id";
-            var rowsAffected = await connection.ExecuteAsync(sql, new { Id = id, Status = status, ModifiedDate = DateTime.UtcNow, ModifiedBy = "system" });
-            return rowsAffected > 0;
-        }
-    }
+    public async Task<bool> RateInUse(int rateId) =>
+        await db.First<int>("SELECT COUNT(*) FROM SnookerTables WHERE TableRateId = @rateId AND Status <> 0", new { rateId }) > 0;
 }
