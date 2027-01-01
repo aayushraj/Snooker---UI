@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting.WindowsServices;
 using SnookerClubApi.Auth;
 using SnookerClubApi.Endpoints;
 using SnookerClubApi.Infrastructure;
@@ -12,11 +13,18 @@ using SnookerClubApi.Services;
 
 UtcDateTimeHandler.Register();
 
-var builder = WebApplication.CreateBuilder(args);
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    // Windows starts a service in its own system folder.
+    ContentRootPath = WindowsServiceHelpers.IsWindowsService() ? AppContext.BaseDirectory : null,
+});
+builder.Services.AddWindowsService(o => o.ServiceName = "SnookerClub");
 var services = builder.Services;
 
 services.AddSingleton(TimeProvider.System);
 services.AddSingleton<ConnectionFactory>().AddSingleton<DatabaseSetup>().AddSingleton<Notifier>();
+services.AddSingleton<Backups>().AddHostedService(s => s.GetRequiredService<Backups>());
 services.AddScoped<Db>();
 services.AddScoped<UserRepository>().AddScoped<RoleRepository>().AddScoped<SettingRepository>().AddScoped<AuditRepository>()
     .AddScoped<TableRepository>().AddScoped<SessionRepository>().AddScoped<GuestRepository>().AddScoped<InvoiceRepository>();

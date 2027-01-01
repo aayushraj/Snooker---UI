@@ -1,3 +1,4 @@
+using SnookerClubApi.Infrastructure;
 using SnookerClubApi.Auth;
 using SnookerClubApi.Repositories;
 using SnookerClubApi.Services;
@@ -42,5 +43,6 @@ public static class StaffEndpoints
         api.MapPost("/invoices/{id:int}/payments", (int id, PayInput input, HttpContext http, BillingService billing) =>
             billing.Pay(id, input.Method, input.Amount, input.Reference, http.StaffUser())).RequirePermission(Permissions.BillingPay);
         api.MapGet("/today", (BillingService billing) => billing.Today()).RequirePermission(Permissions.ReportView);
+        api.MapGet("/backup", (Backups backups) => Results.Json(backups.Status())).RequirePermission(Permissions.ReportView);
     }
 }

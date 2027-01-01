@@ -5,7 +5,12 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { useStaff } from "@/components/staff/context"
 import { PageHeader } from "@/components/staff/page-header"
 import { api } from "@/lib/api"
-import { money } from "@/lib/format"
+import { dateTime, money } from "@/lib/format"
+
+interface Backup {
+  lastAt: string | null
+  problem: string | null
+}
 
 interface Today {
   takings: number
@@ -32,10 +37,14 @@ function Stat({ title, value, note }: { title: string; value: React.ReactNode; n
 export function DashboardStats() {
   const { board, can, version } = useStaff()
   const [today, setToday] = React.useState<Today | null>(null)
+  const [backup, setBackup] = React.useState<Backup | null>(null)
   const mayReport = can("REPORT.VIEW")
 
   React.useEffect(() => {
-    if (mayReport) api<Today>("/today").then(setToday).catch(() => {}) // keeps the last figures; retried on the next update
+    if (!mayReport) return
+    // After a failure the last figures stay; both are asked for again on the next update.
+    api<Today>("/today").then(setToday).catch(() => {})
+    api<Backup | null>("/backup").then(setBackup).catch(() => {})
   }, [mayReport, version])
 
   const tables = board?.tables ?? []
@@ -44,6 +53,11 @@ export function DashboardStats() {
   return (
     <>
       <PageHeader title="Dashboard" description="The club right now" />
+      {backup?.problem && (
+        <p role="alert" className="mb-4 rounded-xl bg-wait/15 p-4 text-wait">
+          <b>{backup.problem}</b> {backup.lastAt ? `The newest backup is from ${dateTime(backup.lastAt)}.` : "There is no backup yet."}
+        </p>
+      )}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Stat title="Playing" value={board ? playing : "–"} note={`of ${tables.length} tables`} />
         <Stat title="Available" value={board ? tables.length - playing - outOfService : "–"} note={outOfService ? `${outOfService} out of service` : undefined} />

@@ -8,41 +8,13 @@ staff stop the game and take payment at the counter.
 | `backend` | .NET 10 API. Also serves the finished screens and creates its own database |
 | `backend.Tests` | Automatic tests, run against a real SQL Server |
 | `frontend` | Next.js screens for staff (`/`) and customers (`/table/?c=CODE`) |
+| `club-pc` | Installs, updates and restores the app on the club PC |
 | `docs/spec` | The original brief, requirements, flows and customer journey |
 
-## Run it on the club PC
+## Run it at the club
 
-You need the [.NET 10 SDK](https://dotnet.microsoft.com/download), [Node.js 22](https://nodejs.org) and SQL Server
-(the free Express edition is enough).
-
-1. Check `ConnectionStrings:DefaultConnection` in `backend/appsettings.json`. It expects a SQL Server instance called
-   `MSSQLSERVER2019`. The app creates a **new** database, `SnookerClubManagement`; it never touches the old `SnookerClub` one.
-   Do not put a password in that file. Use the `ConnectionStrings__DefaultConnection` environment variable instead.
-2. Build the screens, and repeat this after every update:
-
-   ```bash
-   cd frontend
-   npm ci
-   npm run build
-   ```
-
-3. Start the app:
-
-   ```bash
-   cd backend
-   dotnet run -c Release
-   ```
-
-4. Open <http://localhost:5000> **on that PC** and create the first account (SuperAdmin). Other computers cannot do this step.
-5. Add a rate and your tables under *Tables & rates*, then fill in *Club settings*.
-
-### Letting customers' phones in
-
-Phones need a public `https` address that leads to port 5000 on the club PC. A tunnel such as Cloudflare Tunnel does this
-without opening ports on the router. Run the tunnel program on the same PC, put its address in
-*Club settings → Public web address*, and only then print the QR codes, because the address is inside every code.
-
-Back up the `SnookerClubManagement` database regularly. All sessions, bills and payments are in it.
+[club-pc/README.md](club-pc/README.md) explains, step by step, how to install the app on the club PC, give it a public web
+address, keep backups and update it.
 
 ## Try it without installing anything
 
@@ -62,6 +34,9 @@ GitHub Codespaces gives you a temporary computer in the browser. Use it only for
 Delete the codespace on <https://github.com/codespaces> when you no longer need it.
 
 ## Develop
+
+You need the .NET 10 SDK, Node.js 22 and SQL Server. The app creates its own database, `SnookerClubManagement`. Check the server
+name in `backend/appsettings.json`, or set `ConnectionStrings__DefaultConnection`. Never put a password in that file.
 
 Run `dotnet run` in `backend` and `npm run dev` in `frontend`, then open <http://localhost:3000>.
 Set `API_URL` if the API is not at `http://localhost:5000`.
