@@ -44,6 +44,23 @@ without opening ports on the router. Run the tunnel program on the same PC, put 
 
 Back up the `SnookerClubManagement` database regularly. All sessions, bills and payments are in it.
 
+## Try it without installing anything
+
+GitHub Codespaces gives you a temporary computer in the browser. Use it only for testing: its data goes when it is deleted.
+
+1. On GitHub, switch to this branch and choose *Code → Codespaces → Create codespace*. The first time takes several minutes.
+2. When the setup says "Ready", type this in the terminal and create the first account when asked:
+
+   ```bash
+   bash .devcontainer/start.sh
+   ```
+
+3. In the *Ports* tab, open the address of port 5000 and log in.
+4. To scan QR codes with a phone, right-click port 5000 and choose *Port Visibility → Public*. Anyone with the address can
+   then open the login page, so use a strong password and set it back to *Private* when you finish.
+
+Delete the codespace on <https://github.com/codespaces> when you no longer need it.
+
 ## Develop
 
 Run `dotnet run` in `backend` and `npm run dev` in `frontend`, then open <http://localhost:3000>.

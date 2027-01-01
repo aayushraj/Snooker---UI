@@ -1,0 +1,34 @@
+# The database is only reachable from inside this test computer, so its password is not a secret.
+# Never use this password, or this file, for the real club.
+services:
+  app:
+    build:
+      context: .
+    command: sleep infinity
+    volumes:
+      - ..:/workspaces/Snooker---UI:cached
+    environment:
+      ConnectionStrings__DefaultConnection: Server=db;Database=SnookerClubManagement;User Id=sa;Password=Test_only_Passw0rd;TrustServerCertificate=True
+      SNOOKER_TEST_SQL: Server=db;User Id=sa;Password=Test_only_Passw0rd;TrustServerCertificate=True
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: Test_only_Passw0rd
+      MSSQL_MEMORY_LIMIT_MB: "2048"
+    volumes:
+      - database:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1' -b > /dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  database:

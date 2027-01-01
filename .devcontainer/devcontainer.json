@@ -1,0 +1,14 @@
+// A throwaway test computer, for example in GitHub Codespaces. Not for running the real club.
+{
+  "name": "Snooker Club (test)",
+  "dockerComposeFile": "docker-compose.yml",
+  "service": "app",
+  "workspaceFolder": "/workspaces/Snooker---UI",
+  "hostRequirements": { "cpus": 2, "memory": "8gb" },
+  "postCreateCommand": "bash .devcontainer/build.sh",
+  "forwardPorts": [5000],
+  "portsAttributes": {
+    "5000": { "label": "Snooker Club", "onAutoForward": "notify" }
+  },
+  "otherPortsAttributes": { "onAutoForward": "silent" }
+}
