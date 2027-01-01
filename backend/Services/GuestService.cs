@@ -114,10 +114,18 @@ public class GuestService(
         await notifier.Changed();
     }
 
-    public async Task AskForHelp(string code)
+    /// <summary>Staff may have moved the game, so a player's help goes to the table of their game, not the QR code they scanned.</summary>
+    /// <param name="atMyGame">The phone is showing its game or the bill of it.</param>
+    public async Task AskForHelp(string code, int? deviceId, bool atMyGame)
     {
         var table = await Table(code);
-        await guests.AskForHelp(table.TableId);
+        await db.InTransaction(async () =>
+        {
+            var latest = deviceId is { } device ? await sessions.LatestOfDevice(device, time.Now() - ShowFinishedFor) : null;
+            // Locked so that a move at the same moment cannot leave the help behind.
+            var mine = latest is null ? null : await sessions.Lock(latest.SessionId);
+            await guests.AskForHelp(mine is not null && (atMyGame || mine.Status == SessionStatus.Running) ? mine.TableId : table.TableId);
+        });
         await notifier.Changed();
     }
 

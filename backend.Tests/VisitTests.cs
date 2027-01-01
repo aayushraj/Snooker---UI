@@ -293,6 +293,48 @@ public class VisitTests(Club club) : IClassFixture<Club>
     }
 
     [Fact]
+    public async Task Help_follows_a_moved_game()
+    {
+        var (from, qr, phone, session) = await Playing();
+        var (to, _) = await club.NewTable();
+        async Task<bool> Asks(int table) => !(await club.BoardTable(table)).IsNull("help");
+        async Task Done() => await club.Admin.Post($"/api/help/{(await club.BoardTable(to)).GetProperty("help").Int("helpRequestId")}/done");
+
+        // Asked before the move: it goes along.
+        await phone.Post($"/api/guest/{qr}/help");
+        await club.Admin.Post($"/api/sessions/{session}/transfer", new { tableId = to });
+        Assert.Equal((false, true), (await Asks(from), await Asks(to)));
+        await Done();
+
+        // Asked after the move, with the page of the first table still open.
+        await phone.Post($"/api/guest/{qr}/help");
+        Assert.Equal((false, true), (await Asks(from), await Asks(to)));
+        await Done();
+
+        // Asked while looking at the bill.
+        await club.Admin.Post($"/api/sessions/{session}/stop", new { atRequestedTime = false });
+        await phone.Post($"/api/guest/{qr}/help", new { atMyGame = true });
+        Assert.Equal((false, true), (await Asks(from), await Asks(to)));
+        await Done();
+
+        // Somebody else, or the same phone back at the first table, means that table.
+        await phone.Post($"/api/guest/{qr}/help");
+        Assert.Equal((true, false), (await Asks(from), await Asks(to)));
+    }
+
+    [Fact]
+    public async Task Moving_to_a_table_that_already_asks_for_help_keeps_one_call()
+    {
+        var (from, qr, phone, session) = await Playing();
+        var (to, toQr) = await club.NewTable();
+        await phone.Post($"/api/guest/{qr}/help");
+        await club.CreateClient().Post($"/api/guest/{toQr}/help");
+        await club.Admin.Post($"/api/sessions/{session}/transfer", new { tableId = to });
+        Assert.True((await club.BoardTable(from)).IsNull("help"));
+        Assert.False((await club.BoardTable(to)).IsNull("help"));
+    }
+
+    [Fact]
     public async Task Keep_playing_clears_the_stop_request()
     {
         var (table, qr, phone, session) = await Playing();

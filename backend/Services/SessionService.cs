@@ -153,6 +153,7 @@ public class SessionService(
             if (table.Status != TableStatus.InService) throw AppException.Conflict($"{table.Label} is out of service.");
             if (await sessions.RunningOnTable(toTableId) is not null) throw AppException.Conflict($"{table.Label} is already in use.");
             await sessions.Move(sessionId, toTableId, me.UserId);
+            await guests.MoveHelp(session.TableId, toTableId, me.UserId);
             await guests.RejectOthers(toTableId, "The table was given to another customer.", me.UserId);
             await audit.Write("TableSessions", sessionId, AuditAction.Update, new { fromTable = session.TableId, toTable = toTableId }, me.UserId);
         });

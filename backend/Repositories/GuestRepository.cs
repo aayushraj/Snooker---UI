@@ -55,6 +55,15 @@ public class GuestRepository(Db db)
         SELECT @tableId, @SystemUser, @SystemUser WHERE NOT EXISTS (SELECT 1 FROM HelpRequests WITH (UPDLOCK, HOLDLOCK) WHERE TableId = @tableId AND Status = 1)
         """, new { tableId, SystemUser });
 
+    /// <summary>Takes an open call for help along to another table. If that table already has one, one is enough.</summary>
+    public Task MoveHelp(int fromTableId, int toTableId, int by) => db.Execute("""
+        UPDATE HelpRequests SET Status = 2, ModifiedBy = @by, ModifiedDate = SYSUTCDATETIME()
+        WHERE TableId = @fromTableId AND Status = 1
+            AND EXISTS (SELECT 1 FROM HelpRequests WITH (UPDLOCK, HOLDLOCK) WHERE TableId = @toTableId AND Status = 1);
+        UPDATE HelpRequests SET TableId = @toTableId, ModifiedBy = @by, ModifiedDate = SYSUTCDATETIME()
+        WHERE TableId = @fromTableId AND Status = 1;
+        """, new { fromTableId, toTableId, by });
+
     public Task<int?> CloseHelp(int helpRequestId, int by) => db.First<int?>("""
         UPDATE HelpRequests SET Status = 2, ModifiedBy = @by, ModifiedDate = SYSUTCDATETIME()
         OUTPUT inserted.TableId WHERE HelpRequestId = @helpRequestId AND Status = 1

@@ -10,6 +10,7 @@ public static class GuestEndpoints
 
     public record PlayInput(string? Name);
     public record ConnectInput(string? Code);
+    public record HelpInput(bool AtMyGame);
 
     public static void MapGuest(this IEndpointRouteBuilder api)
     {
@@ -23,7 +24,8 @@ public static class GuestEndpoints
 
         group.MapPost("/cancel-request", async (HttpContext http, GuestService guests) => await guests.CancelRequest(await KnownDevice(http, guests)));
         group.MapPost("/request-stop", async (HttpContext http, GuestService guests) => await guests.RequestStop(await KnownDevice(http, guests)));
-        group.MapPost("/help", async (string code, GuestService guests) => await guests.AskForHelp(code));
+        group.MapPost("/help", async (string code, HelpInput? input, HttpContext http, GuestService guests) =>
+            await guests.AskForHelp(code, await guests.Device(http.Request.Cookies[Cookie]), input?.AtMyGame ?? false));
         group.MapPost("/connect", async (string code, ConnectInput input, HttpContext http, GuestService guests) =>
             await guests.ConnectPhone(code, await DeviceOrNew(http, guests), input.Code));
     }

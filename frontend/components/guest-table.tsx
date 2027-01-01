@@ -151,7 +151,7 @@ function Visit({ code }: { code: string }) {
       </div>
       <section className="glass relative -mt-12 flex flex-col gap-4 rounded-t-[28px] border-b-0 px-5 pb-4 pt-5">
         {content}
-        <Button variant="ghost" size="lg" className="-mt-2 text-base" disabled={busy} onClick={() => void send("help", undefined, "The staff have been told")}>
+        <Button variant="ghost" size="lg" className="-mt-2 text-base" disabled={busy} onClick={() => void send("help", { atMyGame: playing || !!showBill }, "The staff have been told")}>
           <CircleHelp className="size-5" /> Ask the staff for help
         </Button>
       </section>
