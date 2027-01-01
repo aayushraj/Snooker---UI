@@ -1,119 +1,80 @@
 "use client"
-import * as React from "react"
-import { BarChart3, Calendar, CreditCard, Home, Settings, Table, Users, Bell, Search, ShoppingCart } from "lucide-react"
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
-import { Button } from "@/components/ui/button"
-import { DashboardStats } from "@/components/dashboard-stats"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
-import { Input } from "@/components/ui/input"
-import {
-  Sidebar,
-  SidebarContent,
-  SidebarGroup,
-  SidebarGroupContent,
-  SidebarGroupLabel,
-  SidebarHeader,
-  SidebarInset,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  SidebarProvider,
-  SidebarRail,
-  SidebarTrigger,
-} from "@/components/ui/sidebar"
-import { TablesOverview } from "@/components/tables-overview"
-import { BillingSection } from "@/components/billing-section"
-import { TableManagement } from "@/components/table-management"
-import { MenuManagement } from "@/components/menu-management"
-import { CustomerManagement } from "@/components/customer-management"
 
-const navigationItems = [
-  {
-    title: "Dashboard",
-    url: "#dashboard",
-    icon: Home,
-    isActive: true,
-  },
-  {
-    title: "Tables",
-    url: "#tables",
-    icon: Table,
-  },
-  {
-    title: "Orders",
-    url: "#orders",
-    icon: ShoppingCart,
-  },
-  {
-    title: "Members",
-    url: "#members",
-    icon: Users,
-  },
-  {
-    title: "Bookings",
-    url: "#bookings",
-    icon: Calendar,
-  },
-  {
-    title: "Billing",
-    url: "#billing",
-    icon: CreditCard,
-  },
-  {
-    title: "Analytics",
-    url: "#analytics",
-    icon: BarChart3,
-  },
-  {
-    title: "Settings",
-    url: "#settings",
-    icon: Settings,
-  },
+import * as React from "react"
+import { BarChart3, CreditCard, Home, LogOut, Settings, Table, Users, WifiOff } from "lucide-react"
+import { toast } from "sonner"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import {
+  Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarHeader, SidebarInset, SidebarMenu,
+  SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarRail, SidebarTrigger, useSidebar,
+} from "@/components/ui/sidebar"
+import { BillingSection } from "@/components/billing-section"
+import { DashboardStats } from "@/components/dashboard-stats"
+import { ClubSettings } from "@/components/staff/club-settings"
+import { StaffContext } from "@/components/staff/context"
+import { InvoiceDialog } from "@/components/staff/invoice-dialog"
+import { UsersAccess } from "@/components/staff/users-access"
+import { TableManagement } from "@/components/table-management"
+import { TablesOverview } from "@/components/tables-overview"
+import { useLive, useServerClock } from "@/hooks/use-live"
+import { api, ApiError, type Board, type ClubInfo, type Me } from "@/lib/api"
+
+const sections = [
+  { id: "dashboard", title: "Dashboard", icon: Home, permission: "SESSION.VIEW", view: DashboardStats },
+  { id: "tables", title: "Tables", icon: Table, permission: "SESSION.VIEW", view: TablesOverview },
+  { id: "billing", title: "Billing", icon: CreditCard, permission: "BILLING.VIEW", view: BillingSection },
+  { id: "setup", title: "Tables & rates", icon: BarChart3, permission: "TABLE.MANAGE", view: TableManagement },
+  { id: "users", title: "Users & access", icon: Users, permission: "USER.MANAGE", view: UsersAccess },
+  { id: "settings", title: "Club settings", icon: Settings, permission: "SETTINGS.MANAGE", view: ClubSettings },
 ]
 
-function AppSidebar({
-  currentSection,
-  setCurrentSection,
-}: { currentSection: string; setCurrentSection: (section: string) => void }) {
+/** Things waiting for a staff member, as unique keys so each is announced once. */
+const waiting = (board: Board | null) =>
+  (board?.tables ?? []).flatMap((t) => [
+    ...t.requests.map((r) => ({ key: `r${r.requestId}`, text: `${r.guestName || "A customer"} wants to play at ${t.label}` })),
+    ...(t.session?.stopRequestedAt ? [{ key: `s${t.session.sessionId}-${t.session.stopRequestedAt}`, text: `${t.label} wants to stop` }] : []),
+    ...(t.help ? [{ key: `h${t.help.helpRequestId}`, text: `${t.label} needs help` }] : []),
+  ])
+
+function Navigation({ items, current, onSelect, waitingCount, clubName }: {
+  items: typeof sections
+  current: string
+  onSelect: (id: string) => void
+  waitingCount: number
+  clubName: string
+}) {
+  const { setOpenMobile } = useSidebar()
   return (
     <Sidebar>
       <SidebarHeader>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton size="lg" asChild>
-              <a href="#" className="flex items-center">
-                <div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-                  <Table className="size-4" />
-                </div>
-                <div className="flex flex-col gap-0.5 leading-none">
-                  <span className="font-semibold">Elite Snooker Club</span>
-                  <span className="text-xs">Management System</span>
-                </div>
-              </a>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
+        <div className="flex items-center gap-2 p-2">
+          <div className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+            <Table className="size-4" />
+          </div>
+          <span className="truncate font-semibold">{clubName}</span>
+        </div>
       </SidebarHeader>
       <SidebarContent>
         <SidebarGroup>
-          <SidebarGroupLabel>Navigation</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {navigationItems.map((item) => (
-                <SidebarMenuItem key={item.title}>
+              {items.map((item) => (
+                <SidebarMenuItem key={item.id}>
                   <SidebarMenuButton
-                    isActive={currentSection === item.url.replace("#", "")}
-                    onClick={() => setCurrentSection(item.url.replace("#", ""))}
+                    isActive={current === item.id}
+                    onClick={() => {
+                      onSelect(item.id)
+                      setOpenMobile(false)
+                    }}
                   >
                     <item.icon />
                     <span>{item.title}</span>
+                    {item.id === "tables" && waitingCount > 0 && (
+                      <Badge variant="destructive" className="ml-auto text-white" aria-label={`${waitingCount} waiting`}>
+                        {waitingCount}
+                      </Badge>
+                    )}
                   </SidebarMenuButton>
                 </SidebarMenuItem>
               ))}
@@ -126,138 +87,67 @@ function AppSidebar({
   )
 }
 
-function TopNavbar() {
-  return (
-    <header className="flex h-16 shrink-0 items-center gap-2 border-b bg-background px-4">
-      <SidebarTrigger className="-ml-1" />
-      <div className="flex flex-1 items-center gap-2 px-3">
-        <div className="relative flex-1 max-w-md">
-          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-          <Input type="search" placeholder="Search tables, members..." className="pl-8" />
-        </div>
-        <div className="flex items-center gap-2 ml-auto">
-          <Button variant="ghost" size="icon">
-            <Bell className="h-4 w-4" />
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" className="relative h-8 w-8 rounded-full">
-                <Avatar className="h-8 w-8">
-                  <AvatarImage src="/placeholder.svg?height=32&width=32" alt="User" />
-                  <AvatarFallback>JD</AvatarFallback>
-                </Avatar>
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent className="w-56" align="end" forceMount>
-              <DropdownMenuLabel className="font-normal">
-                <div className="flex flex-col space-y-1">
-                  <p className="text-sm font-medium leading-none">John Doe</p>
-                  <p className="text-xs leading-none text-muted-foreground">manager@elitesnooker.com</p>
-                </div>
-              </DropdownMenuLabel>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem>Profile</DropdownMenuItem>
-              <DropdownMenuItem>Settings</DropdownMenuItem>
-              <DropdownMenuItem>Support</DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem>Log out</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </div>
-    </header>
-  )
-}
+export function SnookerClubLayout({ me, club, reloadClub, onLogout, onLoginExpired }: {
+  me: Me
+  club: ClubInfo
+  reloadClub: () => Promise<void>
+  onLogout: () => void
+  onLoginExpired: () => void
+}) {
+  const can = React.useCallback((permission: string) => me.permissions.includes(permission), [me])
+  const items = sections.filter((s) => can(s.permission))
+  const [current, setCurrent] = React.useState(items[0]?.id)
+  const [board, setBoard] = React.useState<Board | null>(null)
+  const [version, setVersion] = React.useState(0)
+  const [invoiceId, setInvoiceId] = React.useState<number | null>(null)
+  const announced = React.useRef<Set<string> | null>(null)
+  const mayView = can("SESSION.VIEW")
 
-export function SnookerClubLayout() {
-  const [currentSection, setCurrentSection] = React.useState("dashboard")
-  const [customers, setCustomers] = React.useState([
-    {
-      id: 1,
-      name: "John Smith",
-      phone: "+1-555-0123",
-      email: "john.smith@email.com",
-      membershipPlan: "premium",
-      createdAt: "2024-01-01T10:00:00Z",
-      totalSessions: 15,
-      totalSpent: 450.00
-    },
-    {
-      id: 2,
-      name: "Sarah Johnson",
-      phone: "+1-555-0124",
-      email: "sarah.johnson@email.com",
-      membershipPlan: "vip",
-      createdAt: "2024-01-02T14:30:00Z",
-      totalSessions: 8,
-      totalSpent: 320.00
-    },
-    {
-      id: 3,
-      name: "Mike Wilson",
-      phone: "+1-555-0125",
-      email: "mike.wilson@email.com",
-      membershipPlan: "basic",
-      createdAt: "2024-01-03T09:15:00Z",
-      totalSessions: 5,
-      totalSpent: 125.00
+  const reloadBoard = React.useCallback(async () => {
+    if (!mayView) return
+    try {
+      const next = await api<Board>("/board")
+      setBoard(next)
+      const now = waiting(next)
+      // The first load is not news.
+      if (announced.current) for (const item of now) if (!announced.current.has(item.key)) toast.info(item.text, { duration: 10_000 })
+      announced.current = new Set(now.map((i) => i.key))
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) onLoginExpired()
+      // otherwise keep the last known board; the connection warning is shown above
     }
-  ])
+  }, [mayView, onLoginExpired])
 
-  const handleAddCustomer = (customer: any) => {
-    const newCustomer = {
-      ...customer,
-      id: Date.now(),
-      createdAt: new Date().toISOString(),
-      totalSessions: 0,
-      totalSpent: 0
-    }
-    setCustomers(prev => [...prev, newCustomer])
-  }
+  const connected = useLive("staff", () => {
+    setVersion((v) => v + 1)
+    void reloadBoard()
+  })
+  const now = useServerClock(board?.serverTime)
 
-  const handleUpdateCustomer = (id: number, updates: any) => {
-    setCustomers(prev => prev.map(customer => 
-      customer.id === id ? { ...customer, ...updates } : customer
-    ))
-  }
-
-  const handleDeleteCustomer = (id: number) => {
-    setCustomers(prev => prev.filter(customer => customer.id !== id))
-  }
-
+  const View = items.find((s) => s.id === current)?.view
   return (
-    <SidebarProvider>
-      <AppSidebar currentSection={currentSection} setCurrentSection={setCurrentSection} />
-      <SidebarInset>
-        <TopNavbar />
-        <div className="flex flex-1 flex-col gap-6 p-4">
-          {currentSection === "dashboard" && <DashboardStats />}
-          {currentSection === "tables" && <TablesOverview />}
-          {currentSection === "billing" && <BillingSection />}
-          {currentSection === "orders" && <MenuManagement />}
-          {currentSection === "members" && (
-            <CustomerManagement 
-              customers={customers}
-              onAddCustomer={handleAddCustomer}
-              onUpdateCustomer={handleUpdateCustomer}
-              onDeleteCustomer={handleDeleteCustomer}
-            />
+    <StaffContext.Provider value={{ me, club, board, now, can, reloadBoard, reloadClub, openInvoice: setInvoiceId, version }}>
+      <SidebarProvider>
+        <Navigation items={items} current={current ?? ""} onSelect={setCurrent} waitingCount={waiting(board).length} clubName={club.name || "Snooker Club"} />
+        <SidebarInset className="min-w-0">
+          <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
+            <SidebarTrigger className="-ml-1" />
+            <span className="ml-auto truncate text-sm text-muted-foreground">
+              {me.fullName} · {me.roles.join(", ")}
+            </span>
+            <Button variant="ghost" size="sm" onClick={onLogout}>
+              <LogOut className="size-4" /> Log out
+            </Button>
+          </header>
+          {!connected && mayView && (
+            <p role="status" className="flex items-center justify-center gap-2 bg-amber-100 p-2 text-sm text-amber-900">
+              <WifiOff className="size-4" /> Live updates are off. Reconnecting; what you see may be out of date.
+            </p>
           )}
-          {currentSection === "bookings" && (
-            <div className="text-center py-12">
-              <h2 className="text-xl font-semibold mb-2">Bookings Management</h2>
-              <p className="text-muted-foreground">Coming soon...</p>
-            </div>
-          )}
-          {currentSection === "analytics" && (
-            <div className="text-center py-12">
-              <h2 className="text-xl font-semibold mb-2">Analytics Dashboard</h2>
-              <p className="text-muted-foreground">Coming soon...</p>
-            </div>
-          )}
-          {currentSection === "settings" && <TableManagement />}
-        </div>
-      </SidebarInset>
-    </SidebarProvider>
+          <div className="p-4 md:p-6">{View ? <View /> : <p className="text-muted-foreground">Your account has no access yet. Ask your manager.</p>}</div>
+        </SidebarInset>
+        {invoiceId !== null && <InvoiceDialog invoiceId={invoiceId} onClose={() => setInvoiceId(null)} />}
+      </SidebarProvider>
+    </StaffContext.Provider>
   )
 }

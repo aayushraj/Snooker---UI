@@ -60,7 +60,7 @@ public class GuestService(
         return new
         {
             ServerTime = now,
-            Club = new { Name = await settings.Get(SettingRepository.ClubName), Currency = await settings.Get(SettingRepository.Currency) },
+            Club = new { Name = await settings.Get(SettingRepository.ClubName), Currency = await settings.Get(SettingRepository.Currency), TimeZone = await settings.Get(SettingRepository.TimeZone) },
             Table = new
             {
                 table.Label, table.RatePerMinute, table.MinimumType, table.MinimumMinutes, table.MinimumAmount,
@@ -84,7 +84,7 @@ public class GuestService(
             if (await guests.PendingCount(table.TableId) >= MaxPendingPerTable) throw AppException.Conflict("Too many people are asking for this table. Please see the staff.");
             await guests.CreateRequest(table.TableId, deviceId, name, now.AddMinutes((double)await settings.GetNumber(SettingRepository.RequestExpiry)));
         });
-        await notifier.Changed(table.TableId);
+        await notifier.Changed();
     }
 
     public async Task CancelRequest(int deviceId)
@@ -98,28 +98,27 @@ public class GuestService(
             return true;
         });
         if (!cancelled) throw AppException.Conflict("The staff have already answered this request.");
-        await notifier.Changed(request.TableId);
+        await notifier.Changed();
     }
 
     public async Task RequestStop(int deviceId)
     {
-        var tableId = await db.InTransaction(async () =>
+        await db.InTransaction(async () =>
         {
             var mine = await sessions.LatestOfDevice(deviceId, time.Now());
             var session = mine is null ? null : await sessions.Lock(mine.SessionId);
             if (session is not { Status: SessionStatus.Running }) throw AppException.Conflict("You have no game running.");
             // Pressing again must not move the time.
             if (session.StopRequestedAt is null) await sessions.SetStopRequested(session.SessionId, time.Now(), SystemUser);
-            return session.TableId;
         });
-        await notifier.Changed(tableId);
+        await notifier.Changed();
     }
 
     public async Task AskForHelp(string code)
     {
         var table = await Table(code);
         await guests.AskForHelp(table.TableId);
-        await notifier.Changed(table.TableId);
+        await notifier.Changed();
     }
 
     /// <summary>Connects this phone to the session at the table, using the code staff gave the customer.</summary>
@@ -141,6 +140,6 @@ public class GuestService(
             return true;
         });
         if (!connected) throw AppException.Invalid("That code is wrong or too old. Ask the staff for a new one.");
-        await notifier.Changed(table.TableId);
+        await notifier.Changed();
     }
 }

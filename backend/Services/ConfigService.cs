@@ -35,7 +35,7 @@ public class ConfigService(Db db, TableRepository tables, SessionRepository sess
             await audit.Write("SnookerTables", existing, AuditAction.Update, input, me.UserId);
             return existing;
         });
-        await notifier.Changed(id);
+        await notifier.Changed();
         return id;
     }
 
@@ -48,7 +48,7 @@ public class ConfigService(Db db, TableRepository tables, SessionRepository sess
             await tables.Update(tableId, table.TableNumber, table.TableName, table.TableRateId, 0, me.UserId);
             await audit.Write("SnookerTables", tableId, AuditAction.Delete, new { table.TableNumber }, me.UserId);
         });
-        await notifier.Changed(tableId);
+        await notifier.Changed();
     }
 
     /// <summary>Makes the printed QR code stop working and issues a new one.</summary>

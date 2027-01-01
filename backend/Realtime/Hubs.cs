@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.SignalR;
-using SnookerClubApi.Repositories;
 
 namespace SnookerClubApi.Realtime;
 
@@ -9,27 +8,21 @@ namespace SnookerClubApi.Realtime;
 /// </summary>
 public class StaffHub : Hub;
 
-public class TableHub(TableRepository tables) : Hub
-{
-    /// <summary>A customer phone follows the table whose QR code it scanned.</summary>
-    public async Task Follow(string code)
-    {
-        if (await tables.FindByQr(code) is { } table)
-            await Groups.AddToGroupAsync(Context.ConnectionId, Notifier.Group(table.TableId));
-    }
-}
+/// <summary>
+/// Customer phones. All of them are told about every change: a game can move to a table other than the one
+/// the phone scanned, its bill can be paid much later, and a club only has a handful of phones connected.
+/// </summary>
+public class TableHub : Hub;
 
-public class Notifier(IHubContext<StaffHub> staff, IHubContext<TableHub> tables, ILogger<Notifier> logger)
+public class Notifier(IHubContext<StaffHub> staff, IHubContext<TableHub> phones, ILogger<Notifier> logger)
 {
-    public static string Group(int tableId) => $"table-{tableId}";
-
     /// <summary>Call after the change is saved.</summary>
-    public async Task Changed(params int[] tableIds)
+    public async Task Changed()
     {
         try
         {
             await staff.Clients.All.SendAsync("changed");
-            foreach (var id in tableIds) await tables.Clients.Group(Group(id)).SendAsync("changed");
+            await phones.Clients.All.SendAsync("changed");
         }
         catch (Exception e)
         {

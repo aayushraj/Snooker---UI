@@ -1,5 +1,7 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.AspNetCore.Http.Connections;
+using Microsoft.AspNetCore.SignalR.Client;
 
 namespace SnookerClubApi.Tests;
 
@@ -216,6 +218,27 @@ public class VisitTests(Club club) : IClassFixture<Club>
         Assert.Equal(session, (await phone.Get($"/api/guest/{qr}")).GetProperty("session").Int("sessionId")); // old QR still shows it
         var (_, _, _, other) = await Playing();
         await Http.Refused(HttpStatusCode.Conflict, () => club.Admin.Post($"/api/sessions/{other}/transfer", new { tableId = to }));
+    }
+
+    [Fact]
+    public async Task Customer_phones_get_live_updates_but_not_the_staff_feed()
+    {
+        var (_, _, _, session) = await Playing();
+        var (to, _) = await club.NewTable();
+        HubConnection Connect(string hub) => new HubConnectionBuilder()
+            .WithUrl($"http://localhost/hubs/{hub}", o => { o.HttpMessageHandlerFactory = _ => club.Server.CreateHandler(); o.Transports = HttpTransportType.LongPolling; }).Build();
+
+        await using var phone = Connect("table");
+        var told = new SemaphoreSlim(0);
+        phone.On("changed", () => { told.Release(); });
+        await phone.StartAsync();
+        await club.Admin.Post($"/api/sessions/{session}/transfer", new { tableId = to });
+        Assert.True(await told.WaitAsync(TimeSpan.FromSeconds(5)));
+        await club.Admin.Post($"/api/sessions/{session}/stop", new { atRequestedTime = false });
+        Assert.True(await told.WaitAsync(TimeSpan.FromSeconds(5)));
+
+        await using var outsider = Connect("staff");
+        await Http.Refused(HttpStatusCode.Unauthorized, () => outsider.StartAsync());
     }
 
     [Fact]

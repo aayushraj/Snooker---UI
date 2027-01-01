@@ -60,8 +60,7 @@ public class BillingService(Db db, InvoiceRepository invoices, SettingRepository
             await audit.Write("Payments", paymentId, AuditAction.Insert, new { invoice.InvoiceNumber, method, amount }, me.UserId);
         });
 
-        if (await db.First<int?>("SELECT TOP 1 s.TableId FROM InvoiceLines l JOIN TableSessions s ON s.SessionId = l.SessionId WHERE l.InvoiceId = @invoiceId", new { invoiceId }) is { } tableId)
-            await notifier.Changed(tableId);
+        await notifier.Changed();
     }
 
     /// <summary>Today in the club's own time zone.</summary>

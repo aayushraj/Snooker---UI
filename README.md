@@ -1,162 +1,73 @@
-# Snooker Club Management System
+# Snooker Club
 
-A comprehensive management system for snooker clubs with separate frontend and backend applications.
+Runs a snooker club: customers scan the QR code on a table and ask to play, staff approve, the timer runs,
+staff stop the game and take payment at the counter.
 
-## Project Structure
+| Folder | What it is |
+| --- | --- |
+| `backend` | .NET 10 API. Also serves the finished screens and creates its own database |
+| `backend.Tests` | Automatic tests, run against a real SQL Server |
+| `frontend` | Next.js screens for staff (`/`) and customers (`/table/?c=CODE`) |
+| `docs/spec` | The original brief, requirements, flows and customer journey |
 
-```
-Snooker---UI/
-├── frontend/                 # Next.js React application
-│   ├── app/                 # Next.js app directory
-│   ├── components/          # React components
-│   ├── hooks/              # Custom React hooks
-│   ├── lib/                # Utility functions
-│   ├── public/             # Static assets
-│   ├── package.json        # Frontend dependencies
-│   └── env.local           # Frontend environment variables
-├── backend/                 # ASP.NET Core API
-│   ├── Controllers/        # API controllers
-│   ├── Data/              # Database context and models
-│   ├── Program.cs          # Application entry point
-│   ├── SnookerClubApi.csproj
-│   ├── appsettings.json   # Backend configuration
-│   └── appsettings.Development.json
-└── README.md              # This file
-```
+## Run it on the club PC
 
-## Getting Started
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download), [Node.js 22](https://nodejs.org) and SQL Server
+(the free Express edition is enough).
 
-### Prerequisites
+1. Check `ConnectionStrings:DefaultConnection` in `backend/appsettings.json`. It expects a SQL Server instance called
+   `MSSQLSERVER2019`. The app creates a **new** database, `SnookerClubManagement`; it never touches the old `SnookerClub` one.
+   Do not put a password in that file. Use the `ConnectionStrings__DefaultConnection` environment variable instead.
+2. Build the screens, and repeat this after every update:
 
-- Node.js 18+ and npm/pnpm
-- .NET 8.0 SDK
-- SQLite (for development)
-
-### Frontend Setup
-
-1. Navigate to the frontend directory:
    ```bash
    cd frontend
+   npm ci
+   npm run build
    ```
 
-2. Install dependencies:
-   ```bash
-   npm install
-   # or
-   pnpm install
-   ```
+3. Start the app:
 
-3. Set up environment variables:
-   - Copy `env.local` to `.env.local`
-   - Update the API URL if needed
-
-4. Start the development server:
-   ```bash
-   npm run dev
-   # or
-   pnpm dev
-   ```
-
-The frontend will be available at `http://localhost:3000`
-
-### Backend Setup
-
-1. Navigate to the backend directory:
    ```bash
    cd backend
+   dotnet run -c Release
    ```
 
-2. Restore .NET packages:
-   ```bash
-   dotnet restore
-   ```
+4. Open <http://localhost:5000> **on that PC** and create the first account (SuperAdmin). Other computers cannot do this step.
+5. Add a rate and your tables under *Tables & rates*, then fill in *Club settings*.
 
-3. Run the API:
-   ```bash
-   dotnet run
-   ```
+### Letting customers' phones in
 
-The API will be available at `http://localhost:5000`
+Phones need a public `https` address that leads to port 5000 on the club PC. A tunnel such as Cloudflare Tunnel does this
+without opening ports on the router. Run the tunnel program on the same PC, put its address in
+*Club settings → Public web address*, and only then print the QR codes, because the address is inside every code.
 
-## Environment Variables
+Back up the `SnookerClubManagement` database regularly. All sessions, bills and payments are in it.
 
-### Frontend (.env.local)
-```env
-NEXT_PUBLIC_API_URL=http://localhost:5000
-NEXT_PUBLIC_APP_NAME=Snooker Club Management
-NEXT_PUBLIC_APP_VERSION=1.0.0
-NODE_ENV=development
+## Develop
+
+Run `dotnet run` in `backend` and `npm run dev` in `frontend`, then open <http://localhost:3000>.
+Set `API_URL` if the API is not at `http://localhost:5000`.
+
+Database changes go in a new numbered file in `backend/Database`. Never edit one that has already been used:
+each file is applied once, in order, when the app starts.
+
+### Tests
+
+The tests create temporary databases and delete them afterwards, so the login must be allowed to create databases:
+
+```bash
+export SNOOKER_TEST_SQL='Server=.\MSSQLSERVER2019;Trusted_Connection=True;TrustServerCertificate=True'
+dotnet test backend.Tests
 ```
 
-### Backend (appsettings.Development.json)
-```json
-{
-  "ConnectionStrings": {
-    "DefaultConnection": "Data Source=snooker.db"
-  },
-  "JwtSettings": {
-    "SecretKey": "your-super-secret-key-here-change-in-production",
-    "Issuer": "SnookerClubApi",
-    "Audience": "SnookerClubFrontend",
-    "ExpirationInMinutes": 60
-  },
-  "CorsSettings": {
-    "AllowedOrigins": ["http://localhost:3000", "http://localhost:3001"]
-  }
-}
-```
+## What is built
 
-## Security Features
+- [x] Login, roles and permissions, live updates
+- [x] A full visit: scan, request, approve, timer, stop, bill, payment, receipt
+- [ ] Food and drink orders
+- [ ] Waiting queue and reservations
+- [ ] Members, KYC, discounts and stock
+- [ ] Tournaments, loyalty points and reports
 
-- Environment variables for sensitive configuration
-- CORS configuration for frontend-backend communication
-- JWT settings for authentication (ready for implementation)
-- Database connection string externalized
-
-## Development
-
-### Frontend Development
-- Built with Next.js 15 and React 19
-- Uses Tailwind CSS for styling
-- Shadcn/ui components for UI elements
-- TypeScript for type safety
-
-### Backend Development
-- ASP.NET Core 8.0 Web API
-- Entity Framework Core for database operations
-- SQLite for development database
-- Swagger/OpenAPI for API documentation
-
-## Deployment
-
-### Frontend Deployment
-- Can be deployed to Vercel, Netlify, or any static hosting
-- Environment variables should be set in deployment platform
-- Build command: `npm run build`
-
-### Backend Deployment
-- Can be deployed to Azure, AWS, or any .NET hosting
-- Update connection strings and JWT settings for production
-- Use proper database (SQL Server, PostgreSQL) for production
-
-## API Endpoints
-
-The backend provides RESTful API endpoints:
-
-- `GET /api/tables` - Get all tables
-- `GET /api/tables/{id}` - Get specific table
-- `POST /api/tables` - Create new table
-- `PUT /api/tables/{id}` - Update table
-- `DELETE /api/tables/{id}` - Delete table
-
-## Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Test thoroughly
-5. Submit a pull request
-
-## License
-
-This project is licensed under the MIT License.
+`frontend/components/upcoming` holds earlier screens for the unbuilt stages. They show sample data and are not connected.

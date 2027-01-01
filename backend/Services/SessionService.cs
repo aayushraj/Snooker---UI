@@ -48,7 +48,7 @@ public class SessionService(
     public async Task<int> Start(int tableId, string? guestName, CurrentUser me)
     {
         var id = await db.InTransaction(() => StartCore(tableId, Text.Optional(guestName, "Name", 100), null, me));
-        await notifier.Changed(tableId);
+        await notifier.Changed();
         return id;
     }
 
@@ -77,19 +77,18 @@ public class SessionService(
             await guests.RejectOthers(request.TableId, "The table was given to another customer.", me.UserId);
             return (id, request.TableId);
         });
-        await notifier.Changed(tableId);
+        await notifier.Changed();
         return sessionId;
     }
 
     public async Task Reject(int requestId, string? reason, CurrentUser me)
     {
-        var tableId = await db.InTransaction(async () =>
+        await db.InTransaction(async () =>
         {
             var request = await LockPending(requestId);
             await guests.Decide(requestId, RequestStatus.Rejected, Text.Optional(reason, "Reason", 300), null, me.UserId);
-            return request.TableId;
         });
-        await notifier.Changed(tableId);
+        await notifier.Changed();
     }
 
     private async Task<SessionRequest> LockPending(int requestId)
@@ -104,7 +103,7 @@ public class SessionService(
     /// <returns>The id of the bill.</returns>
     public async Task<int> Stop(int sessionId, bool atRequestedTime, CurrentUser me)
     {
-        var (invoiceId, tableId) = await db.InTransaction(async () =>
+        var invoiceId = await db.InTransaction(async () =>
         {
             var session = await LockRunning(sessionId);
             var table = (await tables.Find(session.TableId))!;
@@ -114,42 +113,40 @@ public class SessionService(
             var charge = ChargeUntil(session, end);
             await sessions.Stop(sessionId, end, charge.PlayedMinutes, charge.Amount, me.UserId);
             await audit.Write("TableSessions", sessionId, AuditAction.Update, new { stopped = end, confirmed = now, charge.Amount }, me.UserId);
-            return (await billing.CreateForSession(session, table.Label, charge, now, me.UserId), session.TableId);
+            return await billing.CreateForSession(session, table.Label, charge, now, me.UserId);
         });
-        await notifier.Changed(tableId);
+        await notifier.Changed();
         return invoiceId;
     }
 
     /// <summary>The customer asked to stop but is still playing.</summary>
     public async Task KeepPlaying(int sessionId, CurrentUser me)
     {
-        var tableId = await db.InTransaction(async () =>
+        await db.InTransaction(async () =>
         {
             var session = await LockRunning(sessionId);
             await sessions.SetStopRequested(sessionId, null, me.UserId);
             await audit.Write("TableSessions", sessionId, AuditAction.Update, new { stopRequestDismissed = session.StopRequestedAt }, me.UserId);
-            return session.TableId;
         });
-        await notifier.Changed(tableId);
+        await notifier.Changed();
     }
 
     public async Task Cancel(int sessionId, string? reason, CurrentUser me)
     {
         reason = Text.Required(reason, "Reason", 300);
-        var tableId = await db.InTransaction(async () =>
+        await db.InTransaction(async () =>
         {
             var session = await LockRunning(sessionId);
             await sessions.Cancel(sessionId, time.Now(), reason, me.UserId);
             await audit.Write("TableSessions", sessionId, AuditAction.Update, new { cancelled = reason, notCharged = ChargeUntil(session, time.Now()).Amount }, me.UserId);
-            return session.TableId;
         });
-        await notifier.Changed(tableId);
+        await notifier.Changed();
     }
 
     /// <summary>Moves a running session. The rate agreed at the start stays.</summary>
     public async Task Transfer(int sessionId, int toTableId, CurrentUser me)
     {
-        var fromTableId = await db.InTransaction(async () =>
+        await db.InTransaction(async () =>
         {
             var session = await LockRunning(sessionId);
             var table = await tables.Find(toTableId) ?? throw AppException.NotFound("Table not found.");
@@ -158,9 +155,8 @@ public class SessionService(
             await sessions.Move(sessionId, toTableId, me.UserId);
             await guests.RejectOthers(toTableId, "The table was given to another customer.", me.UserId);
             await audit.Write("TableSessions", sessionId, AuditAction.Update, new { fromTable = session.TableId, toTable = toTableId }, me.UserId);
-            return session.TableId;
         });
-        await notifier.Changed(fromTableId, toTableId);
+        await notifier.Changed();
     }
 
     /// <summary>A short code the customer types to see this session on another phone.</summary>
@@ -175,7 +171,7 @@ public class SessionService(
 
     public async Task HelpDone(int helpRequestId, CurrentUser me)
     {
-        if (await guests.CloseHelp(helpRequestId, me.UserId) is { } tableId) await notifier.Changed(tableId);
+        if (await guests.CloseHelp(helpRequestId, me.UserId) is not null) await notifier.Changed();
     }
 
     private async Task<TableSession> LockRunning(int sessionId)

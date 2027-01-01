@@ -9,7 +9,6 @@ import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Plus, Minus, ShoppingCart, Coffee, Utensils, Wine, Cookie } from "lucide-react"
-import { createOrder } from "@/lib/api"
 
 interface MenuItem {
   id: number
@@ -30,6 +29,8 @@ interface OrderDialogProps {
   onOpenChange: (open: boolean) => void
   tableId: number
   customer?: any
+  /** Will be connected to the orders API in the food stage. */
+  onSubmit: (order: object) => Promise<void>
 }
 
 const menuItems: MenuItem[] = [
@@ -62,7 +63,7 @@ const categories = [
   { id: "alcohol", name: "Alcohol", icon: Wine },
 ]
 
-export function OrderDialog({ open, onOpenChange, tableId, customer }: OrderDialogProps) {
+export function OrderDialog({ open, onOpenChange, tableId, customer, onSubmit }: OrderDialogProps) {
   const [orderItems, setOrderItems] = React.useState<OrderItem[]>([])
   const [activeCategory, setActiveCategory] = React.useState("beverages")
   const [submitting, setSubmitting] = React.useState(false)
@@ -122,7 +123,7 @@ export function OrderDialog({ open, onOpenChange, tableId, customer }: OrderDial
     setSubmitting(true)
     try {
       // The backend accepts Items as JSON string for compatibility; include minimal structure
-      await createOrder({
+      await onSubmit({
         tableId: tableId || undefined,
         customerId: undefined,
         customerName: customer?.customerName ?? "Walk-in Customer",
