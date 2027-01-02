@@ -10,7 +10,8 @@ public class SettingRepository(Db db)
 {
     public const string ClubName = "CLUB_NAME", ClubAddress = "CLUB_ADDRESS", ClubPanVat = "CLUB_PAN_VAT", Currency = "CURRENCY",
         TimeZone = "TIME_ZONE", TaxRate = "TAX_RATE", ChargeBlock = "CHARGE_BLOCK_MINUTES", RequestExpiry = "REQUEST_EXPIRY_MINUTES",
-        PublicUrl = "PUBLIC_URL";
+        PublicUrl = "PUBLIC_URL", QueueClaim = "QUEUE_CLAIM_MINUTES", ReservationHold = "RESERVATION_HOLD_MINUTES",
+        ReservationGrace = "RESERVATION_GRACE_MINUTES", ReservationMaxDays = "RESERVATION_MAX_DAYS";
 
     public Task<List<Setting>> List() => db.Query<Setting>(
         "SELECT SettingKey, SettingValue, DataType, Category, Description FROM SystemSettings WHERE Status <> 0 ORDER BY SettingId");

@@ -59,7 +59,7 @@ dotnet test backend.Tests
 - [x] A full visit: scan, request, approve, timer, stop, bill, payment, receipt
 - [x] Each rate is by the minute or by the frame, decided in the setup; moving a game to a table with another rate asks first, then continues at that rate, and the customer is told
 - [x] Food and drinks: menu, orders from the phone (also for people who are not playing) or through the staff, one bill with the game (no stock or pictures yet)
-- [ ] Waiting queue and reservations
+- [x] One waiting list for the club (join by phone or through the staff, invitation with a time limit) and reservations taken by the staff
 - [ ] Members, KYC, discounts and stock
 - [ ] Tournaments, loyalty points and reports
 

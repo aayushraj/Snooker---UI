@@ -42,3 +42,13 @@ export const framesText = (n: number) => `${n} ${n === 1 ? "frame" : "frames"}`
 /** "20 min, Rs 100.00" */
 export const partText = (p: { chargeBy: number; frames: number; playedMinutes: number; amount: number }) =>
   `${p.chargeBy === byFrame ? framesText(p.frames) : `${p.playedMinutes} min`}, ${money(p.amount)}`
+
+/** "04:59" until then */
+export const countdown = (untilIso: string, now: number) => duration(new Date(now).toISOString(), Math.max(now, Date.parse(untilIso))).replace(/^00:/, "")
+
+/** "Sunday 3 January" in the club */
+export const clubDay = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone })
+
+/** The club's local time as a date and time field needs it: 2027-01-31T18:30 */
+export const clubLocal = (iso: string) =>
+  new Date(iso).toLocaleString("sv-SE", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", timeZone }).replace(" ", "T")

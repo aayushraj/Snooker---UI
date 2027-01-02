@@ -135,8 +135,38 @@ export interface BoardTable extends RateTerms {
   rateName: string
   tableRateId: number
   session: BoardSession | null
-  requests: { requestId: number; guestName: string | null; createdDate: string; expiresAt: string }[]
+  requests: { requestId: number; guestName: string | null; createdDate: string; expiresAt: string; reservationId: number | null }[]
+  /** the next one within 12 hours; isDue = the table is kept free for it now */
+  reservation: { reservationId: number; guestName: string | null; startTime: string; endTime: string; isDue: boolean; isLate: boolean } | null
   help: { helpRequestId: number; createdDate: string } | null
+}
+
+export interface BoardWaiting {
+  waitingId: number
+  guestName: string
+  createdDate: string
+  /** waits only for this table, null = any */
+  tableId: number | null
+  tableLabel: string | null
+  invitedTableId: number | null
+  invitedTableLabel: string | null
+  expiresAt: string | null
+  accepted: boolean
+  hasPhone: boolean
+}
+
+export interface Reservation {
+  reservationId: number
+  reservationCode: string
+  tableId: number
+  tableLabel: string
+  guestName: string | null
+  mobile: string | null
+  notes: string | null
+  startTime: string
+  endTime: string
+  status: number // 1 = reserved, 2 = arrived, 3 = cancelled, 4 = did not come
+  cancelReason: string | null
 }
 
 export interface Board {
@@ -144,6 +174,8 @@ export interface Board {
   tables: BoardTable[]
   /** still to be served or billed; empty for people who may not see orders */
   orders: BoardOrder[]
+  /** the waiting list, the next person first */
+  waiting: BoardWaiting[]
 }
 
 export interface InvoiceSummary {
@@ -182,13 +214,26 @@ export interface GuestSession extends RateTerms {
   chargeBlockMinutes: number
   estimatedCharge: number | null
   tableLabel: string | null
+  reservedFrom: string | null
+}
+
+export interface GuestWaiting {
+  waitingId: number
+  status: number // 1 = waiting, 2 = invited, 5 = removed by staff, 6 = did not come in time
+  guestName: string
+  ahead: number
+  expiresAt: string | null
+  tableLabel: string | null
+  invitedTableLabel: string | null
 }
 
 export interface GuestView {
   serverTime: string
   club: { name: string | null; currency: string | null; timeZone: string | null }
-  table: RateTerms & { label: string; state: "available" | "occupied" | "outOfService" }
-  request: { requestId: number; status: number; decisionReason: string | null; expiresAt: string; tableLabel: string | null } | null
+  table: RateTerms & { label: string; state: "available" | "occupied" | "held" | "reserved" | "waitingList" | "outOfService"; reservedFrom: string | null }
+  waitingCount: number
+  waiting: GuestWaiting | null
+  request: { requestId: number; status: number; decisionReason: string | null; expiresAt: string; reservationId: number | null; tableLabel: string | null } | null
   session: GuestSession | null
   invoice: InvoiceDetails | null
   orders: GuestOrder[]

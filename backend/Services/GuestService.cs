@@ -10,6 +10,7 @@ namespace SnookerClubApi.Services;
 /// <summary>What a customer can see and do from their own phone. Everything is limited to the phone's own session.</summary>
 public class GuestService(
     Db db, TableRepository tables, SessionRepository sessions, GuestRepository guests, InvoiceRepository invoices, OrderRepository orders, MenuRepository menu,
+    WaitingRepository waiting, ReservationRepository reservations, WaitingService queue, Availability availability,
     SettingRepository settings, BillingService billing, Notifier notifier, TimeProvider time)
 {
     public static readonly TimeSpan DeviceLifetime = TimeSpan.FromDays(30);
@@ -33,9 +34,9 @@ public class GuestService(
         var now = time.Now();
         var table = await Table(code);
         await guests.ExpireOld(now);
-        var running = await sessions.RunningOnTable(table.TableId);
 
-        object? mySession = null, myRequest = null, myInvoice = null;
+        object? mySession = null, myRequest = null, myInvoice = null, myWaiting = null;
+        WaitingEntry? entry = null;
         List<Order> myOrders = [];
         if (deviceId is { } device)
         {
@@ -45,10 +46,19 @@ public class GuestService(
             // After the game only what still has to be brought; the rest is on the bill.
             if (session is not null)
                 myOrders.AddRange((await orders.OfSession(session.SessionId)).Where(o => session.Status == SessionStatus.Running || o.Status < OrderStatus.Served));
+            entry = await waiting.LatestOfDevice(device, now.AddHours(-12));
+            if (entry is { Status: WaitingStatus.Waiting or WaitingStatus.Invited or WaitingStatus.Removed or WaitingStatus.Missed })
+                myWaiting = new
+                {
+                    entry.WaitingId, entry.Status, entry.GuestName, entry.ExpiresAt, Ahead = WaitingService.Ahead(await waiting.Active(), entry),
+                    TableLabel = await Label(entry.TableId), InvitedTableLabel = await Label(entry.InvitedTableId),
+                };
             var request = await guests.LatestOfDevice(device, since);
+            // "You missed your turn" is old news once they have asked again or played.
+            if (entry is { Status: > WaitingStatus.Invited } && (request?.CreatedDate > entry.ModifiedDate || session?.StartTime > entry.ModifiedDate)) myWaiting = null;
             // A newer request than the last session means the customer wants to play again.
             if (request is not null && (session is null || (session.Status != SessionStatus.Running && request.SessionId != session.SessionId && request.CreatedDate >= session.EndTime)))
-                myRequest = new { request.RequestId, request.Status, request.DecisionReason, request.ExpiresAt, TableLabel = (await tables.Find(request.TableId))?.Label };
+                myRequest = new { request.RequestId, request.Status, request.DecisionReason, request.ExpiresAt, request.ReservationId, TableLabel = await Label(request.TableId) };
             else if (session is not null)
             {
                 mySession = new
@@ -58,7 +68,7 @@ public class GuestService(
                     session.RatePerMinute, session.MinimumType, session.MinimumMinutes, session.MinimumAmount, session.ChargeBlockMinutes,
                     EstimatedCharge = session.Status == SessionStatus.Running ? SessionService.TotalUntil(session, session.StopRequestedAt ?? now) : (decimal?)null,
                     OrdersTotal = OrderService.Agreed(myOrders.Where(o => o.SessionId == session.SessionId)),
-                    TableLabel = (await tables.Find(session.TableId))?.Label,
+                    TableLabel = await Label(session.TableId), ReservedFrom = session.Status == SessionStatus.Running ? await ReservedFrom(session.TableId, now) : null,
                 };
                 if (await invoices.IdOfSession(session.SessionId) is { } invoiceId) myInvoice = await billing.Details(invoiceId);
             }
@@ -71,26 +81,52 @@ public class GuestService(
             Table = new
             {
                 table.Label, table.ChargeBy, table.RatePerFrame, table.RatePerMinute, table.MinimumType, table.MinimumMinutes, table.MinimumAmount,
-                State = table.Status != TableStatus.InService ? "outOfService" : running is not null ? "occupied" : "available",
+                State = (await availability.Find(table, entry?.WaitingId))?.State
+                    ?? (entry?.Status != WaitingStatus.Invited && await queue.OthersFirst(table.TableId, entry is { Status: WaitingStatus.Waiting } ? entry : null) ? "waitingList" : "available"),
+                ReservedFrom = await ReservedFrom(table.TableId, now),
             },
+            WaitingCount = (await waiting.Active()).Count(w => w.Status == WaitingStatus.Waiting), Waiting = myWaiting,
             Request = myRequest, Session = mySession, Invoice = myInvoice,
             Orders = myOrders.OrderByDescending(o => o.OrderId).Select(OrderService.ForGuest), HasMenu = (await menu.Items()).Count > 0,
         };
     }
 
-    public async Task RequestToPlay(string code, int deviceId, string? name)
+    private async Task<string?> Label(int? tableId) => tableId is { } id ? (await tables.Find(id))?.Label : null;
+
+    private async Task<DateTime?> ReservedFrom(int tableId, DateTime now) =>
+        (await reservations.OfTable(tableId)).Find(r => r.StartTime > now && r.StartTime < now.AddHours(12))?.StartTime;
+
+    /// <param name="myReservation">The customer says the table is reserved for them. The staff check that before they start.</param>
+    public async Task RequestToPlay(string code, int deviceId, string? name, bool myReservation) =>
+        await Request((await Table(code)).TableId, deviceId, Text.Optional(name, "Name", 100), myReservation);
+
+    /// <summary>Accepts the invitation from the waiting list.</summary>
+    public async Task AcceptInvitation(int deviceId)
     {
-        name = Text.Optional(name, "Name", 100);
-        var table = await Table(code);
+        await guests.ExpireOld(time.Now());
+        if (await waiting.ActiveOfDevice(deviceId) is not { Status: WaitingStatus.Invited, RequestId: null } mine)
+            throw AppException.Conflict("The time to accept is over. Please join the list again or see the staff.");
+        await Request(mine.InvitedTableId!.Value, deviceId, mine.GuestName, false);
+    }
+
+    private async Task Request(int tableId, int deviceId, string? name, bool myReservation)
+    {
         var now = time.Now();
         await guests.ExpireOld(now);
         await db.InTransaction(async () =>
         {
-            if (table.Status != TableStatus.InService) throw AppException.Conflict("This table is out of service. Please ask the staff.");
-            if (await sessions.RunningOnTable(table.TableId) is not null) throw AppException.Conflict("This table is being used right now.");
+            var table = (await tables.Lock(tableId))!;
+            var entry = await waiting.ActiveOfDevice(deviceId);
+            var reservation = myReservation ? await availability.Due(tableId) ?? throw AppException.Conflict("This table is not reserved right now.") : null;
+            if (await availability.Find(table, entry?.WaitingId, reservation?.ReservationId) is { } obstacle) throw AppException.Conflict(obstacle.ForGuest);
             if (await sessions.LatestOfDevice(deviceId, now) is { Status: SessionStatus.Running }) throw AppException.Conflict("You are already playing.");
-            if (await guests.PendingCount(table.TableId) >= MaxPendingPerTable) throw AppException.Conflict("Too many people are asking for this table. Please see the staff.");
-            await guests.CreateRequest(table.TableId, deviceId, name, now.AddMinutes((double)await settings.GetNumber(SettingRepository.RequestExpiry)));
+            if (entry is { Status: WaitingStatus.Invited } && entry.InvitedTableId != tableId) throw AppException.Conflict("Another table is kept for you.");
+            if (reservation is null && entry?.Status != WaitingStatus.Invited && await queue.OthersFirst(tableId, entry))
+                throw AppException.Conflict("Other people are waiting for a table. Please join the waiting list.");
+            if (await guests.PendingCount(tableId) >= MaxPendingPerTable) throw AppException.Conflict("Too many people are asking for this table. Please see the staff.");
+            var expires = now.AddMinutes((double)await settings.GetNumber(SettingRepository.RequestExpiry));
+            var id = await guests.CreateRequest(tableId, deviceId, name ?? entry?.GuestName, reservation?.ReservationId, expires);
+            if (entry is not null && reservation is null) await waiting.Invite(entry.WaitingId, tableId, expires, id);
         });
         await notifier.Changed();
     }
@@ -103,6 +139,7 @@ public class GuestService(
         {
             if ((await guests.Lock(request.RequestId))!.Status != RequestStatus.Pending) return false;
             await guests.Decide(request.RequestId, RequestStatus.Cancelled, null, null);
+            await guests.ExpireOld(time.Now()); // back to their place on the waiting list
             return true;
         });
         if (!cancelled) throw AppException.Conflict("The staff have already answered this request.");

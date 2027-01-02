@@ -40,13 +40,13 @@ public class SessionRepository(Db db)
         ORDER BY CASE WHEN Status = 1 THEN 0 ELSE 1 END, SessionId DESC
         """, new { deviceId, since }));
 
-    public Task<int> Start(string code, SnookerTable table, DateTime start, int blockMinutes, string? guestName, int? deviceId, int by) => db.Insert("""
+    public Task<int> Start(string code, SnookerTable table, DateTime start, int blockMinutes, string? guestName, int? deviceId, int? reservationId, int by) => db.Insert("""
         INSERT INTO TableSessions (SessionCode, TableId, CustomerId, StartTime, TableRateId, ChargeBy, RatePerFrame, RatePerMinute, MinimumType, MinimumMinutes, MinimumAmount,
-            ChargeBlockMinutes, GuestName, GuestDeviceId, CreatedBy, ModifiedBy)
+            ChargeBlockMinutes, GuestName, GuestDeviceId, ReservationId, CreatedBy, ModifiedBy)
         SELECT @code, @TableId, c.CustomerId, @start, @TableRateId, @ChargeBy, @RatePerFrame, @RatePerMinute, @MinimumType, @MinimumMinutes, @MinimumAmount,
-            @blockMinutes, @guestName, @deviceId, @by, @by
+            @blockMinutes, @guestName, @deviceId, @reservationId, @by, @by
         FROM Customers c WHERE c.IsAnonymous = 1
-        """, new { code, table.TableId, start, table.TableRateId, table.ChargeBy, table.RatePerFrame, table.RatePerMinute, table.MinimumType, table.MinimumMinutes, table.MinimumAmount, blockMinutes, guestName, deviceId, by });
+        """, new { code, table.TableId, start, table.TableRateId, table.ChargeBy, table.RatePerFrame, table.RatePerMinute, table.MinimumType, table.MinimumMinutes, table.MinimumAmount, blockMinutes, guestName, deviceId, reservationId, by });
 
     public Task Stop(int sessionId, DateTime end, int playedMinutes, decimal charge, int by) => db.Execute("""
         UPDATE TableSessions SET Status = 2, EndTime = @end, PlayedMinutes = @playedMinutes, TableCharge = @charge, LinkCode = NULL,

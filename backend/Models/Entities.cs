@@ -70,6 +70,7 @@ public class TableSession : BaseEntity
     public string SessionCode { get; set; } = "";
     public int TableId { get; set; }
     public int CustomerId { get; set; }
+    public int? ReservationId { get; set; }
     public DateTime StartTime { get; set; }
     public DateTime? EndTime { get; set; }
     public int? TableRateId { get; set; }
@@ -121,6 +122,8 @@ public class SessionRequest : BaseEntity
     public DateTime ExpiresAt { get; set; }
     public string? DecisionReason { get; set; }
     public int? SessionId { get; set; }
+    /// <summary>The customer says this reservation is theirs; the staff check it.</summary>
+    public int? ReservationId { get; set; }
 }
 
 public static class RequestStatus { public const int Pending = 1, Approved = 2, Rejected = 3, Cancelled = 4, Expired = 5; }
@@ -193,3 +196,36 @@ public static class OrderStatus { public const int New = 1, Preparing = 2, Ready
 
 public record InvoiceLine(string Description, decimal Quantity, decimal UnitPrice, decimal LineTotal, decimal DiscountAmount);
 public record Payment(int PaymentMethod, decimal Amount, string? ReferenceNumber, DateTime PaidAt);
+
+public class WaitingEntry : BaseEntity
+{
+    public int WaitingId { get; set; }
+    public int SortOrder { get; set; }
+    /// <summary>Only this table, or null for any.</summary>
+    public int? TableId { get; set; }
+    public int? GuestDeviceId { get; set; }
+    public string GuestName { get; set; } = "";
+    public int? InvitedTableId { get; set; }
+    public DateTime? ExpiresAt { get; set; }
+    public int? RequestId { get; set; }
+    public int? SessionId { get; set; }
+
+    public bool Wants(int tableId) => TableId is null || TableId == tableId;
+}
+
+public static class WaitingStatus { public const int Waiting = 1, Invited = 2, Played = 3, Left = 4, Removed = 5, Missed = 6; }
+
+public class Reservation : BaseEntity
+{
+    public int ReservationId { get; set; }
+    public string ReservationCode { get; set; } = "";
+    public int TableId { get; set; }
+    public string? GuestName { get; set; }
+    public string? CallerMobile { get; set; }
+    public string? Notes { get; set; }
+    public string? CancelReason { get; set; }
+    public DateTime StartTime { get; set; }
+    public DateTime EndTime { get; set; }
+}
+
+public static class ReservationStatus { public const int Reserved = 1, Arrived = 2, Cancelled = 3, NoShow = 4; }

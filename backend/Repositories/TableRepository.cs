@@ -16,6 +16,18 @@ public class TableRepository(Db db)
     public Task<SnookerTable?> Find(int tableId) =>
         db.First<SnookerTable>($"{Select} AND t.TableId = @tableId", new { tableId });
 
+    /// <summary>Everything that gives a table to somebody locks it first, so it cannot be given away twice.</summary>
+    public async Task<SnookerTable?> Lock(int tableId)
+    {
+        await db.First<int?>("SELECT TableId FROM SnookerTables WITH (UPDLOCK) WHERE TableId = @tableId", new { tableId });
+        return await Find(tableId);
+    }
+
+    public async Task<bool> IsBooked(int tableId) => await db.First<int>("""
+        SELECT (SELECT COUNT(*) FROM TableReservations WHERE TableId = @tableId AND Status = 1)
+            + (SELECT COUNT(*) FROM WaitingList WHERE (TableId = @tableId OR InvitedTableId = @tableId) AND Status IN (1, 2))
+        """, new { tableId }) > 0;
+
     public Task<SnookerTable?> FindByQr(string code) =>
         db.First<SnookerTable>($"{Select} AND t.QrCode = @code", new { code });
 

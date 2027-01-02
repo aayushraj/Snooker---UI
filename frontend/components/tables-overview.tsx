@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { ArrowRightLeft, Ban, Check, CircleHelp, Clock3, Minus, MoreVertical, Play, Plus, Smartphone, Square, StopCircle } from "lucide-react"
+import { ArrowRightLeft, Ban, CalendarClock, Check, CircleHelp, Clock3, Hourglass, Minus, MoreVertical, Play, Plus, Smartphone, Square, StopCircle } from "lucide-react"
 import { toast } from "sonner"
 import { FlatTable } from "@/components/flat-table"
 import { Button } from "@/components/ui/button"
@@ -10,15 +10,16 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
 import { AddOrder } from "@/components/staff/add-order"
+import { GiveTable } from "@/components/staff/bookings-section"
 import { Confirm } from "@/components/staff/confirm"
 import { useStaff } from "@/components/staff/context"
 import { PageHeader } from "@/components/staff/page-header"
 import { useAction } from "@/hooks/use-action"
-import { type BoardSession, type BoardTable, byFrame, post } from "@/lib/api"
-import { atTables, waiting } from "@/lib/board"
-import { clockTime, duration, framesText, minimumText, money, partText, rateText } from "@/lib/format"
+import { type Board, type BoardSession, type BoardTable, byFrame, post } from "@/lib/api"
+import { atTables, freeTables, heldFor, nextInLine, waiting } from "@/lib/board"
+import { clockTime, countdown, duration, framesText, minimumText, money, partText, rateText } from "@/lib/format"
 
-type Action = "start" | "approve" | "reject" | "stop" | "cancel" | "transfer" | "phone" | "order"
+type Action = "start" | "approve" | "reject" | "stop" | "cancel" | "transfer" | "phone" | "order" | "give"
 interface Open {
   action: Action
   table: BoardTable
@@ -30,14 +31,18 @@ const states = {
   playing: { text: "Playing", color: "text-foreground", icon: Play },
   asked: { text: "Wants to play", color: "text-wait", icon: Clock3 },
   stopping: { text: "Wants to stop", color: "text-stop", icon: Square },
+  held: { text: "Kept", color: "text-wait", icon: Hourglass },
+  reserved: { text: "Reserved", color: "text-[#c3adff]", icon: CalendarClock },
   closed: { text: "Out of service", color: "text-muted-foreground", icon: Minus },
 }
 type State = keyof typeof states
 
-function stateOf(t: BoardTable): State {
+function stateOf(board: Board, t: BoardTable): State {
   if (t.session) return t.session.stopRequestedAt ? "stopping" : "playing"
   if (t.status !== 1) return "closed"
-  return t.requests.length ? "asked" : "free"
+  if (t.requests.length) return "asked"
+  if (t.reservation?.isDue) return "reserved"
+  return heldFor(board, t) ? "held" : "free"
 }
 const closedText = (t: BoardTable) => (t.status === 2 ? "Maintenance" : "Out of order")
 
@@ -52,7 +57,7 @@ function changesPrice(s: BoardSession, t: BoardTable) {
 }
 
 export function TablesOverview() {
-  const { board, can } = useStaff()
+  const { board, can, go } = useStaff()
   const [open, setOpen] = React.useState<Open | null>(null)
   const [filter, setFilter] = React.useState<State | null>(null)
   // Chosen once and then only by the person, so the buttons never change under their finger.
@@ -92,10 +97,15 @@ export function TablesOverview() {
               onClick={() => setFilter(filter === s ? null : s)}
               className={`h-11 rounded-full border px-4 text-[15px] shadow-[inset_0_1px_0_rgb(255_255_255/0.2)] ${filter === s ? "border-ring bg-ring/25" : "border-white/20 bg-white/8 hover:bg-white/15"}`}
             >
-              <b className="mr-1.5 text-lg tabular-nums">{board.tables.filter((t) => stateOf(t) === s).length}</b>
+              <b className="mr-1.5 text-lg tabular-nums">{board.tables.filter((t) => stateOf(board, t) === s).length}</b>
               {states[s].text}
             </button>
           ))}
+          {can("QUEUE.MANAGE") && board.waiting.length > 0 && (
+            <Button className="h-11 rounded-full px-4 text-[15px]" onClick={() => go("bookings")}>
+              <b className="text-lg tabular-nums">{board.waiting.length}</b> on the waiting list
+            </Button>
+          )}
         </div>
       </PageHeader>
       {board.tables.length === 0 ? (
@@ -106,7 +116,7 @@ export function TablesOverview() {
         <div className="flex flex-col-reverse gap-8 lg:flex-row lg:items-start">
           <div className="grid min-w-0 flex-1 grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))] gap-7">
             {board.tables.map((t) => (
-              <Tile key={t.tableId} table={t} selected={t === selected} faded={filter !== null && stateOf(t) !== filter} onSelect={() => select(t.tableId)} />
+              <Tile key={t.tableId} table={t} selected={t === selected} faded={filter !== null && stateOf(board, t) !== filter} onSelect={() => select(t.tableId)} />
             ))}
           </div>
           <aside className="flex flex-col gap-6 lg:w-88 lg:shrink-0">
@@ -152,9 +162,9 @@ function HappeningNow({ onReview }: { onReview: (tableId: number) => void }) {
 }
 
 function Tile({ table: t, selected, faded, onSelect }: { table: BoardTable; selected: boolean; faded: boolean; onSelect: () => void }) {
-  const { now } = useStaff()
+  const { board, now } = useStaff()
   const s = t.session
-  const key = stateOf(t)
+  const key = stateOf(board!, t)
   const state = states[key]
   const extra = t.requests.length > 1 ? ` and ${t.requests.length - 1} more` : ""
   const note =
@@ -162,6 +172,8 @@ function Tile({ table: t, selected, faded, onSelect }: { table: BoardTable; sele
     : key === "stopping" ? `Asked at ${clockTime(s!.stopRequestedAt!)}`
     : key === "asked" ? `${t.requests[0].guestName || "Walk-in customer"}${extra}, asked at ${clockTime(t.requests[0].createdDate)}`
     : key === "closed" ? closedText(t)
+    : key === "reserved" ? `${t.reservation!.guestName} at ${clockTime(t.reservation!.startTime)}`
+    : key === "held" ? `For ${heldFor(board!, t)!.guestName} until ${clockTime(heldFor(board!, t)!.expiresAt!)}`
     : rateText(t)
   const ownName = t.label !== `Table ${t.tableNumber}`
   return (
@@ -215,7 +227,9 @@ function Details({ table: t, onOpen }: { table: BoardTable; onOpen: (action: Act
   const { board, now, can, reloadBoard, go } = useStaff()
   const { busy, run } = useAction()
   const s = t.session
-  const key = stateOf(t)
+  const key = stateOf(board!, t)
+  const held = heldFor(board!, t)
+  const next = nextInLine(board).find((n) => n.tableId === t.tableId)?.person
   const orders = s ? board!.orders.filter((o) => o.sessionId === s.sessionId) : []
   const save = (path: string, body?: unknown) => () =>
     void run(async () => {
@@ -259,6 +273,54 @@ function Details({ table: t, onOpen }: { table: BoardTable; onOpen: (action: Act
         <Fact label="Rate" value={rateText(s ?? t)} />
       </dl>
       {!s && <p className="text-muted-foreground">{minimumText(t)}</p>}
+      {t.reservation && (
+        <div className={`space-y-3 rounded-xl p-3 ${t.reservation.isDue || t.reservation.isLate ? "bg-[#b9a2ff]/15" : "bg-white/8"}`}>
+          <p className="break-words">
+            <b>Reserved for {t.reservation.guestName}</b>, {clockTime(t.reservation.startTime)} to {clockTime(t.reservation.endTime)}
+            {t.reservation.isLate && <span className="font-semibold text-wait"> Late</span>}
+          </p>
+          {t.reservation.isDue && s && <p className="text-wait">This game is still on. Move one of them if needed.</p>}
+          {can("RESERVATION.MANAGE") && (t.reservation.isDue || t.reservation.isLate) && (
+            <div className="grid grid-cols-2 gap-2">
+              {!s && can("SESSION.START") && (
+                <Button className="h-11" disabled={busy} onClick={save(`/reservations/${t.reservation.reservationId}/start`)}>
+                  Arrived, start
+                </Button>
+              )}
+              <Button variant="outline" className="h-11" onClick={() => go("bookings")}>
+                Change
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+      {held && !held.accepted && (
+        <div className="space-y-3 rounded-xl bg-wait/12 p-3">
+          <p className="break-words">
+            <b>Kept for {held.guestName}</b>, {countdown(held.expiresAt!, now)} left
+          </p>
+          {can("QUEUE.MANAGE") && (
+            <div className="grid grid-cols-2 gap-2">
+              <Button variant="outline" className="h-11" disabled={busy} onClick={save(`/waiting/${held.waitingId}/take-back`)}>
+                Take back
+              </Button>
+              {can("SESSION.START") && (
+                <Button className="h-11" disabled={busy} onClick={save(`/waiting/${held.waitingId}/start`, { tableId: t.tableId })}>
+                  Start game
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {next && can("QUEUE.MANAGE") && (
+        <div className="space-y-3 rounded-xl bg-wait/12 p-3">
+          <p className="break-words"><b>{next.guestName}</b> is next on the waiting list</p>
+          <Button className="h-12 w-full text-base" onClick={() => onOpen("give")}>
+            Give them this table
+          </Button>
+        </div>
+      )}
       {s?.chargeBy === byFrame && (
         <div className="flex items-center justify-between gap-3 rounded-xl bg-white/8 p-3">
           <span aria-live="polite" className="font-semibold tabular-nums">{framesText(s.frames)} finished</span>
@@ -334,6 +396,8 @@ function Details({ table: t, onOpen }: { table: BoardTable; onOpen: (action: Act
               <p className="break-words font-semibold">{r.guestName || "Walk-in customer"}</p>
               <p className="text-sm text-muted-foreground">
                 Asked at {clockTime(r.createdDate)}
+                {r.reservationId && <b className="block text-wait">Says the reservation is theirs. Please check.</b>}
+                {held?.accepted && " from the waiting list"}
               </p>
             </div>
             {can("SESSION.START") && (
@@ -349,7 +413,7 @@ function Details({ table: t, onOpen }: { table: BoardTable; onOpen: (action: Act
           </div>
         ))}
       {key === "free" && can("SESSION.START") && (
-        <Button className="h-12 w-full text-base" onClick={() => onOpen("start")}>
+        <Button variant={next ? "outline" : "default"} className="h-12 w-full text-base" onClick={() => onOpen("start")}>
           <Play className="size-4" /> Start a game
         </Button>
       )}
@@ -389,6 +453,7 @@ function ActionDialog({ open, onClose }: { open: Open; onClose: () => void }) {
     case "start":
       return (
         <Confirm title={`Start ${t.label}?`} description={`The timer starts now. ${rateText(t)}. ${minimumText(t)}.`} action="Start game" success={`${t.label} started`} onClose={onClose} onConfirm={act(`/tables/${t.tableId}/start`, { guestName: text })}>
+          {t.reservation && <p className="rounded-xl bg-wait/15 p-3 text-wait">This table is reserved from {clockTime(t.reservation.startTime)} for {t.reservation.guestName}.</p>}
           {field("Customer name (optional)")}
         </Confirm>
       )
@@ -444,7 +509,7 @@ function ActionDialog({ open, onClose }: { open: Open; onClose: () => void }) {
         )
       )
     case "transfer": {
-      const free = board!.tables.filter((x) => x.status === 1 && !x.session)
+      const free = freeTables(board!)
       if (!s) return null
       const to = free.find((x) => x.tableId === target)
       const changes = !!to && changesPrice(s, to)
@@ -477,6 +542,7 @@ function ActionDialog({ open, onClose }: { open: Open; onClose: () => void }) {
                 {free.map((x) => (
                   <Button key={x.tableId} type="button" role="radio" aria-checked={target === x.tableId} variant={target === x.tableId ? "default" : "outline"} className="h-auto flex-col gap-0 whitespace-normal py-2" onClick={() => setTarget(x.tableId)}>
                     {x.label} <span className="text-sm font-normal">{rateText(x)}</span>
+                    {x.reservation && <span className="text-sm font-normal">Reserved from {clockTime(x.reservation.startTime)}</span>}
                   </Button>
                 ))}
               </div>
@@ -486,6 +552,10 @@ function ActionDialog({ open, onClose }: { open: Open; onClose: () => void }) {
     }
     case "order":
       return s && <AddOrder sessionId={s.sessionId} onClose={onClose} />
+    case "give": {
+      const person = nextInLine(board).find((n) => n.tableId === t.tableId)?.person
+      return person ? <GiveTable person={person} tableId={t.tableId} onClose={onClose} /> : null
+    }
     case "phone":
       return s && <PhoneCode sessionId={s.sessionId} label={t.label} onClose={onClose} />
   }

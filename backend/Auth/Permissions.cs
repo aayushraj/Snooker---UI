@@ -12,6 +12,8 @@ public static class Permissions
     public const string BillingPay = "BILLING.PAY";
     public const string OrderManage = "ORDER.MANAGE";
     public const string MenuManage = "MENU.MANAGE";
+    public const string QueueManage = "QUEUE.MANAGE";
+    public const string ReservationManage = "RESERVATION.MANAGE";
     public const string ReportView = "REPORT.VIEW";
     public const string TableManage = "TABLE.MANAGE";
     public const string SettingsManage = "SETTINGS.MANAGE";

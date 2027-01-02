@@ -1,4 +1,4 @@
-type Look = "free" | "playing" | "asked" | "stopping" | "closed"
+type Look = "free" | "playing" | "asked" | "stopping" | "held" | "reserved" | "closed"
 type Ball = [color: string, x: number, y: number]
 
 const colors: Record<string, [string, string]> = {
@@ -11,7 +11,7 @@ const colors: Record<string, [string, string]> = {
   black: ["#55585a", "#08090a"],
   white: ["#fffdf4", "#c9c0a6"],
 }
-const edges: Record<Look, string> = { free: "#74c5ff", playing: "#f3f6fd", asked: "#ffb84d", stopping: "#ff8078", closed: "#4a556c" }
+const edges: Record<Look, string> = { free: "#74c5ff", playing: "#f3f6fd", asked: "#ffb84d", stopping: "#ff8078", held: "#ffb84d", reserved: "#b9a2ff", closed: "#4a556c" }
 const pockets = [[27, 27], [200, 21], [373, 27], [27, 193], [200, 199], [373, 193]]
 
 const racked: Ball[] = [["yellow", 102, 142], ["green", 102, 78], ["brown", 102, 110], ["blue", 200, 110], ["pink", 280, 110], ["black", 352, 110]]

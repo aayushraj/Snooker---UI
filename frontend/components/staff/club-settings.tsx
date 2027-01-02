@@ -15,7 +15,6 @@ interface Setting {
   settingValue: string | null
 }
 
-// Settings for later stages (reservations) exist in the database but have no effect yet, so they are not shown.
 const fields = [
   { key: "CLUB_NAME", label: "Club name", help: "Shown to customers and printed on bills" },
   { key: "CLUB_ADDRESS", label: "Address", help: "Printed on bills" },
@@ -24,6 +23,10 @@ const fields = [
   { key: "TAX_RATE", label: "Tax (%)", help: "Added to new bills. Use 0 if the club is not VAT-registered" },
   { key: "CHARGE_BLOCK_MINUTES", label: "Charge time in blocks of (minutes)", help: "1 charges every minute; 15 rounds 16 minutes up to 30. Applies to games started from now on" },
   { key: "REQUEST_EXPIRY_MINUTES", label: "Requests expire after (minutes)", help: "If staff do not answer a request to play" },
+  { key: "QUEUE_CLAIM_MINUTES", label: "Keep a table for an invited person (minutes)", help: "Then it is free for the next on the waiting list" },
+  { key: "RESERVATION_HOLD_MINUTES", label: "Keep a reserved table free before the start (minutes)", help: "Nobody else can start a game there in this time" },
+  { key: "RESERVATION_GRACE_MINUTES", label: "Wait for a late reservation (minutes)", help: "After this the table can be used by others" },
+  { key: "RESERVATION_MAX_DAYS", label: "Reserve at most (days ahead)", help: "How far ahead a table can be reserved" },
   { key: "CURRENCY", label: "Currency", help: "NPR is shown as Rs" },
   { key: "TIME_ZONE", label: "Time zone", help: "Decides when a day starts in reports" },
 ]

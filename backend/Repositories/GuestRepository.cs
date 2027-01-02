@@ -16,8 +16,18 @@ public class GuestRepository(Db db)
     public Task<int> CreateDevice(string tokenHash, DateTime expiresAt) =>
         db.Insert("INSERT INTO GuestDevices (TokenHash, ExpiresAt) VALUES (@tokenHash, @expiresAt)", new { tokenHash, expiresAt });
 
-    public Task ExpireOld(DateTime now) => db.Execute(
-        "UPDATE SessionRequests SET Status = 5, ModifiedDate = SYSUTCDATETIME() WHERE Status = 1 AND ExpiresAt <= @now", new { now });
+    /// <summary>Closes everything whose time has run out. Called before anything that depends on it, so no clock has to run in the background.</summary>
+    public Task ExpireOld(DateTime now) => db.Execute("""
+        UPDATE SessionRequests SET Status = 5, ModifiedDate = SYSUTCDATETIME() WHERE Status = 1 AND ExpiresAt <= @now;
+        -- Accepted an invitation, but no game came of it: turned down by the staff, or not answered and then back in their place.
+        UPDATE w SET Status = CASE r.Status WHEN 3 THEN 5 ELSE 1 END, InvitedTableId = CASE r.Status WHEN 3 THEN w.InvitedTableId END,
+            ExpiresAt = NULL, RequestId = NULL, ModifiedDate = SYSUTCDATETIME()
+        FROM WaitingList w JOIN SessionRequests r ON r.RequestId = w.RequestId WHERE w.Status = 2 AND r.Status IN (3, 4, 5);
+        -- Did not answer the invitation, or has been on the list since yesterday.
+        UPDATE WaitingList SET Status = 6, ExpiresAt = NULL, ModifiedDate = SYSUTCDATETIME()
+        WHERE (Status = 2 AND RequestId IS NULL AND ExpiresAt <= @now) OR (Status = 1 AND CreatedDate <= DATEADD(HOUR, -12, @now));
+        UPDATE TableReservations SET Status = 4, ModifiedDate = SYSUTCDATETIME() WHERE Status = 1 AND EndTime <= @now;
+        """, new { now });
 
     public Task<List<SessionRequest>> Pending() =>
         db.Query<SessionRequest>("SELECT * FROM SessionRequests WHERE Status = 1 ORDER BY RequestId");
@@ -32,10 +42,10 @@ public class GuestRepository(Db db)
         SELECT TOP 1 * FROM SessionRequests WHERE GuestDeviceId = @deviceId AND CreatedDate > @since ORDER BY RequestId DESC
         """, new { deviceId, since });
 
-    public Task<int> CreateRequest(int tableId, int deviceId, string? name, DateTime expiresAt) => db.Insert("""
-        INSERT INTO SessionRequests (TableId, GuestDeviceId, GuestName, ExpiresAt, CreatedBy, ModifiedBy)
-        VALUES (@tableId, @deviceId, @name, @expiresAt, @SystemUser, @SystemUser)
-        """, new { tableId, deviceId, name, expiresAt, SystemUser });
+    public Task<int> CreateRequest(int tableId, int deviceId, string? name, int? reservationId, DateTime expiresAt) => db.Insert("""
+        INSERT INTO SessionRequests (TableId, GuestDeviceId, GuestName, ReservationId, ExpiresAt, CreatedBy, ModifiedBy)
+        VALUES (@tableId, @deviceId, @name, @reservationId, @expiresAt, @SystemUser, @SystemUser)
+        """, new { tableId, deviceId, name, reservationId, expiresAt, SystemUser });
 
     public Task Decide(int requestId, int status, string? reason, int? sessionId, int by = SystemUser) => db.Execute("""
         UPDATE SessionRequests SET Status = @status, DecisionReason = @reason, SessionId = @sessionId,

@@ -9,7 +9,8 @@ namespace SnookerClubApi.Services;
 
 /// <summary>What the staff can do with tables and sessions.</summary>
 public class SessionService(
-    Db db, TableRepository tables, SessionRepository sessions, GuestRepository guests, OrderRepository orders, SettingRepository settings,
+    Db db, TableRepository tables, SessionRepository sessions, GuestRepository guests, OrderRepository orders, WaitingRepository waiting, ReservationRepository reservations, Availability availability,
+    SettingRepository settings,
     BillingService billing, AuditRepository audit, Notifier notifier, TimeProvider time)
 {
     private static readonly TimeSpan LinkCodeLifetime = TimeSpan.FromMinutes(5);
@@ -35,11 +36,21 @@ public class SessionService(
         var pending = (await guests.Pending()).ToLookup(r => r.TableId);
         var help = (await guests.OpenHelp()).ToDictionary(h => h.TableId);
         var open = await orders.Open();
+        var (hold, grace) = await availability.Limits();
+        // Close enough to matter to somebody who starts a game now.
+        var reserved = (await reservations.Active()).Where(r => r.StartTime < now.AddHours(12)).ToLookup(r => r.TableId);
+        var labels = (await tables.List()).ToDictionary(t => t.TableId, t => t.Label);
         var food = open.Where(o => o.SessionId is not null && o.InvoiceId is null).ToLookup(o => o.SessionId!.Value);
         return new
         {
             ServerTime = now,
             Orders = me.Permissions.Contains(Permissions.OrderManage) ? open.Select(OrderService.ForStaff) : [],
+            Waiting = (await waiting.Active()).Select(w => new
+            {
+                w.WaitingId, w.GuestName, w.CreatedDate, w.TableId, TableLabel = w.TableId is { } only ? labels.GetValueOrDefault(only) : null,
+                w.InvitedTableId, InvitedTableLabel = w.InvitedTableId is { } to ? labels.GetValueOrDefault(to) : null,
+                w.ExpiresAt, Accepted = w.RequestId is not null, HasPhone = w.GuestDeviceId is not null,
+            }),
             Tables = (await tables.List()).Select(t =>
             {
                 var s = running.GetValueOrDefault(t.TableId);
@@ -52,7 +63,11 @@ public class SessionService(
                         s.TableRateId, s.ChargeBy, s.RatePerFrame, s.RatePerMinute, s.MinimumType, s.MinimumMinutes, s.MinimumAmount, s.Frames, Parts = Parts(s),
                         EstimatedCharge = TotalUntil(s, now), OrdersTotal = OrderService.Agreed(food[s.SessionId]), HasPhone = s.GuestDeviceId is not null,
                     },
-                    Requests = pending[t.TableId].Select(r => new { r.RequestId, r.GuestName, r.CreatedDate, r.ExpiresAt }),
+                    Requests = pending[t.TableId].Select(r => new { r.RequestId, r.GuestName, r.CreatedDate, r.ExpiresAt, r.ReservationId }),
+                    Reservation = reserved[t.TableId].Select(r => new
+                    {
+                        r.ReservationId, r.GuestName, r.StartTime, r.EndTime, IsDue = availability.IsDue(r, hold, grace), IsLate = now >= r.StartTime + grace,
+                    }).FirstOrDefault(),
                     Help = help.TryGetValue(t.TableId, out var h) ? new { h.HelpRequestId, h.CreatedDate } : null,
                 };
             }),
@@ -61,24 +76,67 @@ public class SessionService(
 
     public async Task<int> Start(int tableId, string? guestName, CurrentUser me)
     {
-        var id = await db.InTransaction(() => StartCore(tableId, Text.Optional(guestName, "Name", 100), null, me));
+        var id = await db.InTransaction(() => StartCore(tableId, Text.Optional(guestName, "Name", 100), me));
         await notifier.Changed();
         return id;
     }
 
-    private async Task<int> StartCore(int tableId, string? guestName, int? deviceId, CurrentUser me)
+    private async Task<int> StartCore(int tableId, string? guestName, CurrentUser me, int? deviceId = null, WaitingEntry? from = null, int? reservationId = null)
     {
-        var table = await tables.Find(tableId) ?? throw AppException.NotFound("Table not found.");
-        if (table.Status != TableStatus.InService) throw AppException.Conflict($"{table.Label} is out of service.");
+        await guests.ExpireOld(time.Now());
         // The unique index on running sessions is the final guard if two people press Start together.
-        if (await sessions.RunningOnTable(tableId) is not null) throw AppException.Conflict($"{table.Label} is already in use.");
+        var table = await tables.Lock(tableId) ?? throw AppException.NotFound("Table not found.");
+        if (reservationId is { } booked)
+        {
+            // It may have been cancelled or changed since the customer said it is theirs.
+            if (await reservations.Lock(booked) is not { Status: ReservationStatus.Reserved } r || r.TableId != tableId)
+                throw AppException.Conflict("This reservation was cancelled or changed. Turn the request down or check the reservation.");
+            guestName = r.GuestName;
+        }
+        from ??= deviceId is { } phone ? await waiting.ActiveOfDevice(phone) : null;
+        await availability.EnsureFree(table, from?.WaitingId, reservationId);
         var block = (int)await settings.GetNumber(SettingRepository.ChargeBlock);
         var code = await settings.NextNumber("SESSION");
-        var id = await sessions.Start(code, table, time.Now(), block, guestName, deviceId, me.UserId);
+        var id = await sessions.Start(code, table, time.Now(), block, guestName, deviceId, reservationId, me.UserId);
         // What they ordered while waiting goes on the same bill.
         if (deviceId is { } device) await orders.JoinSession(device, id, time.Now() - OrderService.ShowFor, me.UserId);
-        await audit.Write("TableSessions", id, AuditAction.Insert, new { code, table = table.Label, guestName }, me.UserId);
+        if (from is not null) await waiting.SetStatus(from.WaitingId, WaitingStatus.Played, id, me.UserId);
+        if (reservationId is { } reservation) await reservations.SetStatus(reservation, ReservationStatus.Arrived, null, me.UserId);
+        await audit.Write("TableSessions", id, AuditAction.Insert, new { code, table = table.Label, guestName, from?.WaitingId, reservationId }, me.UserId);
         return id;
+    }
+
+    /// <summary>Starts for somebody on the waiting list, whether or not they have accepted an invitation.</summary>
+    public async Task<int> StartWaiting(int waitingId, int tableId, CurrentUser me)
+    {
+        await guests.ExpireOld(time.Now());
+        var sessionId = await db.InTransaction(async () =>
+        {
+            var entry = await waiting.Lock(waitingId);
+            if (entry is not { Status: WaitingStatus.Waiting or WaitingStatus.Invited }) throw AppException.Conflict("This person is not on the waiting list any more.");
+            var id = await StartCore(tableId, entry.GuestName, me, entry.GuestDeviceId, entry);
+            if (entry.RequestId is { } request) await guests.Decide(request, RequestStatus.Approved, null, id, me.UserId);
+            await guests.RejectOthers(tableId, "The table was given to another customer.", me.UserId);
+            return id;
+        });
+        await notifier.Changed();
+        return sessionId;
+    }
+
+    /// <summary>The customer has arrived and the staff have checked who they are.</summary>
+    public async Task<int> StartReservation(int reservationId, CurrentUser me)
+    {
+        await guests.ExpireOld(time.Now());
+        var sessionId = await db.InTransaction(async () =>
+        {
+            var r = await reservations.Lock(reservationId) ?? throw AppException.NotFound("Reservation not found.");
+            if (r.Status != ReservationStatus.Reserved) throw AppException.Conflict("This reservation is already closed.");
+            var id = await StartCore(r.TableId, r.GuestName, me, reservationId: reservationId);
+            await guests.RejectOthers(r.TableId, "The table was given to another customer.", me.UserId);
+            return id;
+        });
+        await notifier.Changed();
+        return sessionId;
     }
 
     public async Task<int> Approve(int requestId, CurrentUser me)
@@ -88,7 +146,7 @@ public class SessionService(
             var request = await LockPending(requestId);
             if (await sessions.LatestOfDevice(request.GuestDeviceId, time.Now()) is { Status: SessionStatus.Running })
                 throw AppException.Conflict("This customer is already playing at another table.");
-            var id = await StartCore(request.TableId, request.GuestName, request.GuestDeviceId, me);
+            var id = await StartCore(request.TableId, request.GuestName, me, request.GuestDeviceId, reservationId: request.ReservationId);
             await guests.Decide(requestId, RequestStatus.Approved, null, id, me.UserId);
             await guests.RejectOthers(request.TableId, "The table was given to another customer.", me.UserId);
             return (id, request.TableId);
@@ -103,6 +161,7 @@ public class SessionService(
         {
             var request = await LockPending(requestId);
             await guests.Decide(requestId, RequestStatus.Rejected, Text.Optional(reason, "Reason", 300), null, me.UserId);
+            await guests.ExpireOld(time.Now()); // off the waiting list too
         });
         await notifier.Changed();
     }
@@ -182,6 +241,8 @@ public class SessionService(
             var session = await LockRunning(sessionId);
             await sessions.Cancel(sessionId, time.Now(), reason, me.UserId);
             await orders.LeaveSession(session, me.UserId); // the table is free of charge, food is not
+            await waiting.BackOnList(sessionId, me.UserId);
+            if (session.ReservationId is { } reservation) await reservations.SetStatus(reservation, ReservationStatus.Reserved, null, me.UserId);
             await audit.Write("TableSessions", sessionId, AuditAction.Update, new { cancelled = reason, notCharged = TotalUntil(session, time.Now()) }, me.UserId);
         });
         await notifier.Changed();
@@ -198,9 +259,9 @@ public class SessionService(
         var rateChanged = await db.InTransaction(async () =>
         {
             var session = await LockRunning(sessionId);
-            var table = await tables.Find(toTableId) ?? throw AppException.NotFound("Table not found.");
-            if (table.Status != TableStatus.InService) throw AppException.Conflict($"{table.Label} is out of service.");
-            if (await sessions.RunningOnTable(toTableId) is not null) throw AppException.Conflict($"{table.Label} is already in use.");
+            await guests.ExpireOld(time.Now());
+            var table = await tables.Lock(toTableId) ?? throw AppException.NotFound("Table not found.");
+            await availability.EnsureFree(table);
             var changed = false;
             if (table.TableRateId != session.TableRateId)
             {

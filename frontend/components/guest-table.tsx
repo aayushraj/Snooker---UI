@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { GuestMenu, GuestOrders } from "@/components/guest-food"
+import { JoinWaiting, Waiting } from "@/components/guest-waiting"
 import { InvoiceView } from "@/components/invoice-view"
 import { useAction } from "@/hooks/use-action"
 import { useLive, useServerClock } from "@/hooks/use-live"
@@ -72,12 +73,14 @@ function Visit({ code }: { code: string }) {
       <Message title="Loading…" />
     )
 
-  const { session, request, invoice, table } = view
-  const key = request ? `r${request.requestId}-${request.status}` : session ? `s${session.sessionId}` : ""
+  const { session, request, invoice, table, waiting } = view
+  const inLine = waiting && waiting.status <= 2 && session?.status !== 1 && request?.status !== 1
+  const ended = waiting && waiting.status > 2 ? waiting : null
+  const key = ended ? `w${ended.waitingId}-${ended.status}` : request ? `r${request.requestId}-${request.status}` : session ? `s${session.sessionId}` : ""
   const playing = session?.status === 1
-  const showBill = !playing && request?.status !== 1 && session && invoice && dismissed !== key
+  const showBill = !inLine && !ended && !playing && request?.status !== 1 && session && invoice && dismissed !== key
 
-  const closed = table.state === "outOfService" && !playing && !showBill && request?.status !== 1
+  const closed = table.state === "outOfService" && !inLine && !playing && !showBill && request?.status !== 1
 
   let content: React.ReactNode
   let status: { text: string; color: string }
@@ -91,7 +94,7 @@ function Visit({ code }: { code: string }) {
         <div>
           <h2 className="font-display text-2xl font-semibold">Waiting for the staff</h2>
           <p className="text-muted-foreground">
-            We asked the staff to start {request.tableLabel}. Your time has not started. This page changes by itself when they answer.
+            We asked the staff to start {request.tableLabel}.{request.reservationId && " They will check your reservation."} Your time has not started. This page changes by itself when they answer.
           </p>
         </div>
         <Button variant="outline" className={big} disabled={busy} onClick={() => void send("cancel-request")}>
@@ -99,6 +102,9 @@ function Visit({ code }: { code: string }) {
         </Button>
       </>
     )
+  } else if (inLine) {
+    status = waiting.status === 2 ? { text: "Your turn", color: "text-wait" } : { text: "Waiting", color: "text-wait" }
+    content = <Waiting waiting={waiting} table={table} now={now} busy={busy} onAccept={() => void send("waiting/accept")} onPlay={() => void send("request", {})} onLeave={() => void send("waiting/leave")} />
   } else if (showBill) {
     const paid = invoice.status === 3
     status = paid ? { text: "Paid", color: "text-free" } : { text: "To pay", color: "text-wait" }
@@ -112,12 +118,14 @@ function Visit({ code }: { code: string }) {
       </>
     )
   } else {
-    status = table.state === "available" ? { text: "Free", color: "text-free" } : { text: table.state === "occupied" ? "In use" : "Closed", color: "" }
+    status = table.state === "available" ? { text: "Free", color: "text-free" } : { text: { occupied: "In use", held: "Kept", reserved: "Reserved", waitingList: "People waiting", outOfService: "Closed" }[table.state], color: "" }
     const notice =
       dismissed === key ? null
+      : ended?.status === 6 ? { title: "Your turn is over", text: "The table was kept for you, but the time ran out. You can join the list again." }
       : request?.status === 3 ? { title: "The staff could not start your game", text: request.decisionReason }
       : request?.status === 5 ? { title: "Your request ran out of time", text: "Please ask again or see the staff." }
       : session?.status === 4 ? { title: "Your game was cancelled", text: "Nothing is charged for the table." }
+      : ended ? { title: "You were taken off the waiting list", text: "Please see the staff if this is a mistake." }
       : null
     content = (
       <>
@@ -127,7 +135,7 @@ function Visit({ code }: { code: string }) {
             {notice.text && <p>{notice.text}</p>}
           </div>
         )}
-        <Landing view={view} busy={busy} name={name} onName={setName} onPlay={() => send("request", { name })} onConnect={(c) => send("connect", { code: c }, "Phone connected")} />
+        <Landing view={view} busy={busy} name={name} onName={setName} onPlay={(myReservation) => send("request", { name, myReservation })} onJoin={(anyTable) => send("waiting/join", { name, anyTable }, "You are on the list")} onConnect={(c) => send("connect", { code: c }, "Phone connected")} />
       </>
     )
   }
@@ -171,12 +179,22 @@ function Visit({ code }: { code: string }) {
 
 const big = "h-[54px] w-full rounded-2xl text-lg font-semibold"
 
-function Landing({ view, busy, name, onName, onPlay, onConnect }: {
+const titles = {
+  available: "This table is free",
+  occupied: "This table is being used",
+  held: "This table is kept for somebody",
+  reserved: "This table is reserved",
+  waitingList: "Other people are waiting",
+  outOfService: "This table is out of service",
+}
+
+function Landing({ view, busy, name, onName, onPlay, onJoin, onConnect }: {
   view: GuestView
   busy: boolean
   name: string
   onName: (name: string) => void
-  onPlay: () => void
+  onPlay: (myReservation: boolean) => void
+  onJoin: (anyTable: boolean) => void
   onConnect: (code: string) => void
 }) {
   const [linkCode, setLinkCode] = React.useState("")
@@ -186,7 +204,7 @@ function Landing({ view, busy, name, onName, onPlay, onConnect }: {
     <>
       <div>
         <h2 className="font-display text-2xl font-semibold">
-          {table.state === "available" ? "This table is free" : table.state === "occupied" ? "This table is being used" : "This table is out of service"}
+          {titles[table.state]}
         </h2>
         {table.state !== "outOfService" && (
           <p className="text-muted-foreground">
@@ -195,14 +213,14 @@ function Landing({ view, busy, name, onName, onPlay, onConnect }: {
             {minimumText(table)}
           </p>
         )}
-        {table.state !== "available" && <p className="mt-2">Please ask the staff for another table.</p>}
+        {table.reservedFrom && table.state !== "outOfService" && <p className="mt-2 text-wait">Reserved from {clockTime(table.reservedFrom)}.</p>}
       </div>
       {table.state === "available" && (
         <form
           className="space-y-3"
           onSubmit={(e) => {
             e.preventDefault()
-            onPlay()
+            onPlay(false)
           }}
         >
           <div className="space-y-2">
@@ -215,6 +233,12 @@ function Landing({ view, busy, name, onName, onPlay, onConnect }: {
           <p className="text-center text-[15px] text-muted-foreground">Your time starts when the staff say yes.</p>
         </form>
       )}
+      {table.state === "reserved" && (
+        <Button className={big} disabled={busy} onClick={() => onPlay(true)}>
+          This is my reservation
+        </Button>
+      )}
+      {table.state !== "available" && <JoinWaiting table={table} count={view.waitingCount} name={name} onName={onName} busy={busy} onJoin={onJoin} />}
       {table.state === "occupied" &&
         (hasCode ? (
           <form
@@ -274,6 +298,7 @@ function Playing({ session: s, now, busy, onStop }: { session: GuestSession; now
           Started at {clockTime(s.startTime)}. {rateText(s)}. {minimumText(s)}.
           {s.chargeBy === byMinute && s.chargeBlockMinutes > 1 && ` Time is charged in blocks of ${s.chargeBlockMinutes} minutes.`}
         </p>
+        {s.reservedFrom && <p className="mt-2 text-wait">This table is reserved from {clockTime(s.reservedFrom)}.</p>}
       </div>
       {stopped ? (
         <div role="status" className="rounded-xl bg-wait/15 p-3 text-wait">

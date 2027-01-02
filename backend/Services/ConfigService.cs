@@ -46,6 +46,7 @@ public class ConfigService(Db db, TableRepository tables, SessionRepository sess
         {
             var table = await tables.Find(tableId) ?? throw AppException.NotFound("Table not found.");
             await MustBeFree(tableId);
+            if (await tables.IsBooked(tableId)) throw AppException.Conflict("This table has reservations, or somebody is waiting for it. Change those first.");
             await tables.Update(tableId, table.TableNumber, table.TableName, table.TableRateId, 0, me.UserId);
             await audit.Write("SnookerTables", tableId, AuditAction.Delete, new { table.TableNumber }, me.UserId);
         });
@@ -124,6 +125,10 @@ public class ConfigService(Db db, TableRepository tables, SessionRepository sess
         SettingRepository.TaxRate => Number(value, 0, 100, "The tax rate must be between 0 and 100."),
         SettingRepository.ChargeBlock => Whole(value, 1, 60, "The charge block must be 1 to 60 minutes."),
         SettingRepository.RequestExpiry => Whole(value, 1, 120, "The request time limit must be 1 to 120 minutes."),
+        SettingRepository.QueueClaim => Whole(value, 1, 60, "The time to accept an invitation must be 1 to 60 minutes."),
+        SettingRepository.ReservationHold => Whole(value, 0, 240, "A reserved table can be kept free 0 to 240 minutes before."),
+        SettingRepository.ReservationGrace => Whole(value, 1, 240, "The time a late customer is waited for must be 1 to 240 minutes."),
+        SettingRepository.ReservationMaxDays => Whole(value, 1, 365, "Reservations must be possible 1 to 365 days ahead."),
         SettingRepository.PublicUrl => value is null || (Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
             ? value?.TrimEnd('/') : throw AppException.Invalid("The web address must start with http:// or https://."),
         SettingRepository.Currency => value ?? throw AppException.Invalid("The currency is required."),
