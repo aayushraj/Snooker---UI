@@ -32,10 +32,10 @@ public class GuestRepository(Db db)
         SELECT TOP 1 * FROM SessionRequests WHERE GuestDeviceId = @deviceId AND CreatedDate > @since ORDER BY RequestId DESC
         """, new { deviceId, since });
 
-    public Task<int> CreateRequest(int tableId, int deviceId, string? name, int chargeBy, DateTime expiresAt) => db.Insert("""
-        INSERT INTO SessionRequests (TableId, GuestDeviceId, GuestName, ChargeBy, ExpiresAt, CreatedBy, ModifiedBy)
-        VALUES (@tableId, @deviceId, @name, @chargeBy, @expiresAt, @SystemUser, @SystemUser)
-        """, new { tableId, deviceId, name, chargeBy, expiresAt, SystemUser });
+    public Task<int> CreateRequest(int tableId, int deviceId, string? name, DateTime expiresAt) => db.Insert("""
+        INSERT INTO SessionRequests (TableId, GuestDeviceId, GuestName, ExpiresAt, CreatedBy, ModifiedBy)
+        VALUES (@tableId, @deviceId, @name, @expiresAt, @SystemUser, @SystemUser)
+        """, new { tableId, deviceId, name, expiresAt, SystemUser });
 
     public Task Decide(int requestId, int status, string? reason, int? sessionId, int by = SystemUser) => db.Execute("""
         UPDATE SessionRequests SET Status = @status, DecisionReason = @reason, SessionId = @sessionId,

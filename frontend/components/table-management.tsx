@@ -13,7 +13,7 @@ import { Confirm } from "@/components/staff/confirm"
 import { useStaff } from "@/components/staff/context"
 import { PageHeader } from "@/components/staff/page-header"
 import { useAction } from "@/hooks/use-action"
-import { api, byFrame, byMinute, customerChooses, post, type RateTerms } from "@/lib/api"
+import { api, byFrame, byMinute, post, type RateTerms } from "@/lib/api"
 import { minimumText, rateText } from "@/lib/format"
 
 interface Rate extends RateTerms {
@@ -138,8 +138,8 @@ function RateDialog({ rate, onClose, onSaved }: { rate: Partial<Rate>; onClose: 
     minimum: (rate.minimumType === 2 ? rate.minimumAmount : rate.minimumMinutes)?.toString() ?? "0",
   })
   const id = rate.tableRateId
-  const minute = form.chargeBy !== byFrame
-  const frame = form.chargeBy !== byMinute
+  const frame = form.chargeBy === byFrame
+  const minute = !frame
   const save = async () => {
     const body = {
       rateName: form.rateName,
@@ -165,7 +165,6 @@ function RateDialog({ rate, onClose, onSaved }: { rate: Partial<Rate>; onClose: 
         <select id="chargeBy" className={selectClass} value={form.chargeBy} onChange={(e) => setForm({ ...form, chargeBy: Number(e.target.value) })}>
           <option value={byMinute}>The minute</option>
           <option value={byFrame}>The frame (per game)</option>
-          <option value={customerChooses}>Either: the customer chooses</option>
         </select>
       </div>
       {frame && (
@@ -217,11 +216,11 @@ function TableDialog({ table, rates, onClose, onSaved }: { table: Partial<ClubTa
           <Label htmlFor="tableName">Name (optional)</Label>
           <Input id="tableName" maxLength={50} placeholder="VIP table" value={form.tableName} onChange={(e) => setForm({ ...form, tableName: e.target.value })} />
         </div>
-        <div className="space-y-2">
-          <Label htmlFor="tableRate">Rate</Label>
+        <div className="col-span-2 space-y-2">
+          <Label htmlFor="tableRate">Rate, by the minute or by the frame</Label>
           <select id="tableRate" className={selectClass} value={form.tableRateId} onChange={(e) => setForm({ ...form, tableRateId: Number(e.target.value) })}>
             {rates.map((r) => (
-              <option key={r.tableRateId} value={r.tableRateId}>{r.rateName}</option>
+              <option key={r.tableRateId} value={r.tableRateId}>{r.rateName}, {rateText(r)}</option>
             ))}
           </select>
         </div>

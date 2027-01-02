@@ -48,7 +48,7 @@ public class GuestService(
             var request = await guests.LatestOfDevice(device, since);
             // A newer request than the last session means the customer wants to play again.
             if (request is not null && (session is null || (session.Status != SessionStatus.Running && request.SessionId != session.SessionId && request.CreatedDate >= session.EndTime)))
-                myRequest = new { request.RequestId, request.Status, request.DecisionReason, request.ChargeBy, request.ExpiresAt, TableLabel = (await tables.Find(request.TableId))?.Label };
+                myRequest = new { request.RequestId, request.Status, request.DecisionReason, request.ExpiresAt, TableLabel = (await tables.Find(request.TableId))?.Label };
             else if (session is not null)
             {
                 mySession = new
@@ -78,7 +78,7 @@ public class GuestService(
         };
     }
 
-    public async Task RequestToPlay(string code, int deviceId, string? name, int? chargeBy)
+    public async Task RequestToPlay(string code, int deviceId, string? name)
     {
         name = Text.Optional(name, "Name", 100);
         var table = await Table(code);
@@ -90,7 +90,7 @@ public class GuestService(
             if (await sessions.RunningOnTable(table.TableId) is not null) throw AppException.Conflict("This table is being used right now.");
             if (await sessions.LatestOfDevice(deviceId, now) is { Status: SessionStatus.Running }) throw AppException.Conflict("You are already playing.");
             if (await guests.PendingCount(table.TableId) >= MaxPendingPerTable) throw AppException.Conflict("Too many people are asking for this table. Please see the staff.");
-            await guests.CreateRequest(table.TableId, deviceId, name, SessionService.ChooseChargeBy(table, chargeBy), now.AddMinutes((double)await settings.GetNumber(SettingRepository.RequestExpiry)));
+            await guests.CreateRequest(table.TableId, deviceId, name, now.AddMinutes((double)await settings.GetNumber(SettingRepository.RequestExpiry)));
         });
         await notifier.Changed();
     }

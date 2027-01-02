@@ -14,7 +14,7 @@ public record Charge(int PlayedMinutes, int BilledMinutes, decimal Amount, bool 
 public static class ChargeCalculator
 {
     public const int MinimumByTime = 1, MinimumByAmount = 2;
-    public const int ByMinute = 1, ByFrame = 2, CustomerChooses = 3;
+    public const int ByMinute = 1, ByFrame = 2;
 
     /// <param name="start">The start of the whole game, so that a minute shared by two tables is charged once.</param>
     public static Charge Calculate(DateTime start, DateTime end, ChargeTerms terms, Earlier earlier = default, int frames = 0)

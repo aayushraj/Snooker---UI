@@ -9,13 +9,12 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
-import { ChargeChoice } from "@/components/charge-choice"
 import { AddOrder } from "@/components/staff/add-order"
 import { Confirm } from "@/components/staff/confirm"
 import { useStaff } from "@/components/staff/context"
 import { PageHeader } from "@/components/staff/page-header"
 import { useAction } from "@/hooks/use-action"
-import { type BoardSession, type BoardTable, byFrame, byMinute, customerChooses, post } from "@/lib/api"
+import { type BoardSession, type BoardTable, byFrame, post } from "@/lib/api"
 import { atTables, waiting } from "@/lib/board"
 import { clockTime, duration, framesText, minimumText, money, partText, rateText } from "@/lib/format"
 
@@ -45,10 +44,10 @@ const closedText = (t: BoardTable) => (t.status === 2 ? "Maintenance" : "Out of 
 const name = (s: BoardSession) => s.guestName || "Walk-in customer"
 
 /** A table with the same rate, or the same price, changes nothing for the customer. */
-function changesPrice(s: BoardSession, t: BoardTable, by: number) {
+function changesPrice(s: BoardSession, t: BoardTable) {
   if (s.tableRateId === t.tableRateId) return false
-  if (s.chargeBy !== by) return true
-  if (by === byFrame) return s.ratePerFrame !== t.ratePerFrame
+  if (s.chargeBy !== t.chargeBy) return true
+  if (t.chargeBy === byFrame) return s.ratePerFrame !== t.ratePerFrame
   return s.ratePerMinute !== t.ratePerMinute || s.minimumType !== t.minimumType || s.minimumMinutes !== t.minimumMinutes || s.minimumAmount !== t.minimumAmount
 }
 
@@ -335,7 +334,6 @@ function Details({ table: t, onOpen }: { table: BoardTable; onOpen: (action: Act
               <p className="break-words font-semibold">{r.guestName || "Walk-in customer"}</p>
               <p className="text-sm text-muted-foreground">
                 Asked at {clockTime(r.createdDate)}
-                {t.chargeBy === customerChooses && r.chargeBy && `, wants to pay ${rateText({ ...t, chargeBy: r.chargeBy })}`}
               </p>
             </div>
             {can("SESSION.START") && (
@@ -365,7 +363,7 @@ function ActionDialog({ open, onClose }: { open: Open; onClose: () => void }) {
   const s = t.session
   const [text, setText] = React.useState("")
   const [target, setTarget] = React.useState<number | null>(null)
-  const [chargeBy, setChargeBy] = React.useState(s?.chargeBy ?? byMinute)
+  const [askRate, setAskRate] = React.useState(false)
   const [frames, setFrames] = React.useState(s?.frames ? String(s.frames) : "")
   const act = (path: string, body?: unknown) => async () => {
     await post(path, body)
@@ -390,15 +388,14 @@ function ActionDialog({ open, onClose }: { open: Open; onClose: () => void }) {
   switch (action) {
     case "start":
       return (
-        <Confirm title={`Start ${t.label}?`} description={`The timer starts now. ${rateText(t)}. ${minimumText(t)}.`} action="Start game" success={`${t.label} started`} onClose={onClose} onConfirm={act(`/tables/${t.tableId}/start`, { guestName: text, chargeBy: t.chargeBy === customerChooses ? chargeBy : null })}>
-          {t.chargeBy === customerChooses && <ChargeChoice rate={t} value={chargeBy} onChange={setChargeBy} />}
+        <Confirm title={`Start ${t.label}?`} description={`The timer starts now. ${rateText(t)}. ${minimumText(t)}.`} action="Start game" success={`${t.label} started`} onClose={onClose} onConfirm={act(`/tables/${t.tableId}/start`, { guestName: text })}>
           {field("Customer name (optional)")}
         </Confirm>
       )
     case "approve": {
       const request = t.requests.find((r) => r.requestId === requestId)
       return (
-        <Confirm title={`Start ${t.label} for ${request?.guestName || "this customer"}?`} description={`Check that the customer is at the table. The timer starts now. ${rateText({ ...t, chargeBy: request?.chargeBy ?? t.chargeBy })}.`} action="Start game" success={`${t.label} started`} onClose={onClose} onConfirm={act(`/requests/${requestId}/approve`)} />
+        <Confirm title={`Start ${t.label} for ${request?.guestName || "this customer"}?`} description={`Check that the customer is at the table. The timer starts now. ${rateText(t)}.`} action="Start game" success={`${t.label} started`} onClose={onClose} onConfirm={act(`/requests/${requestId}/approve`)} />
       )
     }
     case "reject":
@@ -450,35 +447,39 @@ function ActionDialog({ open, onClose }: { open: Open; onClose: () => void }) {
       const free = board!.tables.filter((x) => x.status === 1 && !x.session)
       if (!s) return null
       const to = free.find((x) => x.tableId === target)
-      const both = to?.chargeBy === customerChooses && to.tableRateId !== s.tableRateId
-      const by = both ? chargeBy : (to?.chargeBy ?? s.chargeBy)
-      const changes = !!to && changesPrice(s, to, by)
-      const newRate = to && rateText({ ...to, chargeBy: by })
+      const changes = !!to && changesPrice(s, to)
       const move = async () => {
-        const { rateChanged } = await post<{ rateChanged: boolean }>(`/sessions/${s.sessionId}/transfer`, { tableId: target, chargeBy: both ? by : null, frames: s.chargeBy === byFrame ? Number(frames) : null })
-        await reloadBoard()
-        if (rateChanged) toast.warning(`${name(s)} now plays at ${to!.label} for ${newRate}. ${s.hasPhone ? "Their phone shows the new rate too." : "No phone is connected, so please tell them."}`, { duration: 10_000 })
+        try {
+          await post(`/sessions/${s.sessionId}/transfer`, { tableId: target, rateChangeConfirmed: changes, frames: s.chargeBy === byFrame ? Number(frames) : null })
+        } finally {
+          await reloadBoard()
+        }
+        if (changes) toast.warning(`${name(s)} now plays at ${to.label} for ${rateText(to)}. ${s.hasPhone ? "Their phone shows the new rate too." : "No phone is connected, so please tell them."}`, { duration: 10_000 })
         else toast.success(`Game moved to ${to!.label}. The rate stays the same.`)
       }
+      if (askRate && changes)
+        return (
+          <Confirm key="rate" title="The rate is different. Change the table?" description={`From now on, ${name(s)} pays the rate of ${to.label}. What was played until now keeps the old rate.`} action="Yes, change table" onClose={() => setAskRate(false)} onConfirm={async () => { await move(); onClose() }}>
+            <dl className="space-y-1.5 rounded-xl bg-wait/15 p-3 text-wait">
+              <Fact label={`${t.label}, now`} value={rateText(s)} />
+              <Fact label={`${to.label}, new`} value={rateText(to)} />
+              {to.chargeBy !== byFrame && <Fact label="Minimum" value={minimumText(to)} />}
+            </dl>
+            {countFrames(`Frames finished at ${t.label}`)}
+          </Confirm>
+        )
       return (
-          <Confirm title={`Move ${name(s)} from ${t.label}`} description={`The timer keeps running. The rate now is ${rateText(s)}.`} action={changes ? "Move and change rate" : "Move"} disabled={!to} onClose={onClose} onConfirm={move}>
+          <Confirm title={`Move ${name(s)} from ${t.label}`} description={`The timer keeps running. The rate now is ${rateText(s)}.`} action="Move" disabled={!to} onClose={onClose} onConfirm={async () => (changes ? (setAskRate(true), false) : move())}>
             {free.length === 0 ? (
               <p className="text-sm">No table is free.</p>
             ) : (
               <div role="radiogroup" aria-label="Table" className="grid grid-cols-2 gap-2">
                 {free.map((x) => (
-                  <Button key={x.tableId} type="button" role="radio" aria-checked={target === x.tableId} variant={target === x.tableId ? "default" : "outline"} onClick={() => setTarget(x.tableId)}>
-                    {x.label}
+                  <Button key={x.tableId} type="button" role="radio" aria-checked={target === x.tableId} variant={target === x.tableId ? "default" : "outline"} className="h-auto flex-col gap-0 whitespace-normal py-2" onClick={() => setTarget(x.tableId)}>
+                    {x.label} <span className="text-sm font-normal">{rateText(x)}</span>
                   </Button>
                 ))}
               </div>
-            )}
-            {both && <ChargeChoice rate={to} value={chargeBy} onChange={setChargeBy} />}
-            {changes && countFrames(`Frames finished at ${t.label}`)}
-            {to && (
-              <p role="status" className={`rounded-xl p-3 text-[15px] ${changes ? "bg-wait/15 text-wait" : "bg-white/8"}`}>
-                {changes ? `The rate changes from ${rateText(s)} to ${newRate}. What was played until now keeps the old rate. ${s.hasPhone ? "Their phone shows the change too." : "No phone is connected, so please tell them."}` : "The rate stays the same."}
-              </p>
             )}
           </Confirm>
       )

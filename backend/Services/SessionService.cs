@@ -52,21 +52,21 @@ public class SessionService(
                         s.TableRateId, s.ChargeBy, s.RatePerFrame, s.RatePerMinute, s.MinimumType, s.MinimumMinutes, s.MinimumAmount, s.Frames, Parts = Parts(s),
                         EstimatedCharge = TotalUntil(s, now), OrdersTotal = OrderService.Agreed(food[s.SessionId]), HasPhone = s.GuestDeviceId is not null,
                     },
-                    Requests = pending[t.TableId].Select(r => new { r.RequestId, r.GuestName, r.ChargeBy, r.CreatedDate, r.ExpiresAt }),
+                    Requests = pending[t.TableId].Select(r => new { r.RequestId, r.GuestName, r.CreatedDate, r.ExpiresAt }),
                     Help = help.TryGetValue(t.TableId, out var h) ? new { h.HelpRequestId, h.CreatedDate } : null,
                 };
             }),
         };
     }
 
-    public async Task<int> Start(int tableId, string? guestName, int? chargeBy, CurrentUser me)
+    public async Task<int> Start(int tableId, string? guestName, CurrentUser me)
     {
-        var id = await db.InTransaction(() => StartCore(tableId, Text.Optional(guestName, "Name", 100), chargeBy, null, me));
+        var id = await db.InTransaction(() => StartCore(tableId, Text.Optional(guestName, "Name", 100), null, me));
         await notifier.Changed();
         return id;
     }
 
-    private async Task<int> StartCore(int tableId, string? guestName, int? chargeBy, int? deviceId, CurrentUser me)
+    private async Task<int> StartCore(int tableId, string? guestName, int? deviceId, CurrentUser me)
     {
         var table = await tables.Find(tableId) ?? throw AppException.NotFound("Table not found.");
         if (table.Status != TableStatus.InService) throw AppException.Conflict($"{table.Label} is out of service.");
@@ -74,20 +74,11 @@ public class SessionService(
         if (await sessions.RunningOnTable(tableId) is not null) throw AppException.Conflict($"{table.Label} is already in use.");
         var block = (int)await settings.GetNumber(SettingRepository.ChargeBlock);
         var code = await settings.NextNumber("SESSION");
-        var by = ChooseChargeBy(table, chargeBy);
-        var id = await sessions.Start(code, table, by, time.Now(), block, guestName, deviceId, me.UserId);
+        var id = await sessions.Start(code, table, time.Now(), block, guestName, deviceId, me.UserId);
         // What they ordered while waiting goes on the same bill.
         if (deviceId is { } device) await orders.JoinSession(device, id, time.Now() - OrderService.ShowFor, me.UserId);
-        await audit.Write("TableSessions", id, AuditAction.Insert, new { code, table = table.Label, guestName, chargeBy = by }, me.UserId);
+        await audit.Write("TableSessions", id, AuditAction.Insert, new { code, table = table.Label, guestName }, me.UserId);
         return id;
-    }
-
-    /// <param name="wanted">1 = by minute, 2 = by frame, null = whatever the table has, by minute if it has both.</param>
-    public static int ChooseChargeBy(SnookerTable table, int? wanted)
-    {
-        if (table.ChargeBy == ChargeCalculator.CustomerChooses && wanted is null or ChargeCalculator.ByMinute or ChargeCalculator.ByFrame) return wanted ?? ChargeCalculator.ByMinute;
-        if (wanted is null || wanted == table.ChargeBy) return table.ChargeBy;
-        throw AppException.Conflict($"{table.Label} is not charged that way.");
     }
 
     public async Task<int> Approve(int requestId, CurrentUser me)
@@ -97,7 +88,7 @@ public class SessionService(
             var request = await LockPending(requestId);
             if (await sessions.LatestOfDevice(request.GuestDeviceId, time.Now()) is { Status: SessionStatus.Running })
                 throw AppException.Conflict("This customer is already playing at another table.");
-            var id = await StartCore(request.TableId, request.GuestName, request.ChargeBy, request.GuestDeviceId, me);
+            var id = await StartCore(request.TableId, request.GuestName, request.GuestDeviceId, me);
             await guests.Decide(requestId, RequestStatus.Approved, null, id, me.UserId);
             await guests.RejectOthers(request.TableId, "The table was given to another customer.", me.UserId);
             return (id, request.TableId);
@@ -200,9 +191,9 @@ public class SessionService(
     /// Moves a running session. A table with the same rate changes nothing; otherwise the new table's price
     /// counts from now on, and what was played before keeps the old one.
     /// </summary>
-    /// <param name="chargeBy">By minute or by frame at the new table, if it offers both.</param>
+    /// <param name="rateChangeConfirmed">The staff saw that the rate is different and said yes.</param>
     /// <param name="frames">For a game charged by frame: how many were finished before the move.</param>
-    public async Task<bool> Transfer(int sessionId, int toTableId, int? chargeBy, int? frames, CurrentUser me)
+    public async Task<bool> Transfer(int sessionId, int toTableId, bool rateChangeConfirmed, int? frames, CurrentUser me)
     {
         var rateChanged = await db.InTransaction(async () =>
         {
@@ -213,15 +204,14 @@ public class SessionService(
             var changed = false;
             if (table.TableRateId != session.TableRateId)
             {
-                // Without a choice, the game goes on being charged the same way if the new table has it.
-                var by = ChooseChargeBy(table, chargeBy ?? (table.ChargeBy == ChargeCalculator.CustomerChooses ? session.ChargeBy : null));
-                changed = !SamePrice(session, table, by);
+                changed = !SamePrice(session, table);
                 if (changed)
                 {
+                    if (!rateChangeConfirmed) throw AppException.Conflict($"The rate at {table.Label} is different. Please confirm the change.");
                     var now = time.Now();
                     var played = Frames(session, frames);
                     var soFar = ChargeCalculator.BeforeMove(session.StartTime, now, Terms(session), Before(session), played);
-                    await sessions.ChangeRate(session, soFar, played, now, table, by, me.UserId);
+                    await sessions.ChangeRate(session, soFar, played, now, table, me.UserId);
                 }
             }
             await sessions.Move(sessionId, toTableId, me.UserId);
@@ -234,7 +224,7 @@ public class SessionService(
         return rateChanged;
     }
 
-    private static bool SamePrice(TableSession s, SnookerTable t, int chargeBy) => s.ChargeBy == chargeBy && (chargeBy == ChargeCalculator.ByFrame
+    private static bool SamePrice(TableSession s, SnookerTable t) => s.ChargeBy == t.ChargeBy && (t.ChargeBy == ChargeCalculator.ByFrame
         ? s.RatePerFrame == t.RatePerFrame
         : (s.RatePerMinute, s.MinimumType, s.MinimumMinutes, s.MinimumAmount) == (t.RatePerMinute, t.MinimumType, t.MinimumMinutes, t.MinimumAmount));
 

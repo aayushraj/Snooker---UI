@@ -12,6 +12,7 @@ export function Confirm({ title, description, action, destructive, disabled, onC
   action: string
   destructive?: boolean
   disabled?: boolean
+  /** return false to keep the question open */
   onConfirm: () => Promise<unknown>
   onClose: () => void
   success?: string
@@ -19,7 +20,11 @@ export function Confirm({ title, description, action, destructive, disabled, onC
   extra?: { label: string; onClick: () => Promise<unknown> }
 }) {
   const { busy, run } = useAction()
-  const go = async (work: () => Promise<unknown>) => (await run(work, success)) && onClose()
+  const go = async (work: () => Promise<unknown>) => {
+    let stay = false
+    const done = await run(async () => void (stay = (await work()) === false), success)
+    if (done && !stay) onClose()
+  }
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent>

@@ -38,10 +38,9 @@ export const post = <T = void>(path: string, body: unknown = {}) => api<T>(path,
 
 export const byMinute = 1
 export const byFrame = 2
-export const customerChooses = 3
 
 export interface RateTerms {
-  chargeBy: number
+  chargeBy: number // 1 = minute, 2 = frame
   ratePerFrame: number
   ratePerMinute: number
   minimumType: number // 1 = time, 2 = amount
@@ -136,7 +135,7 @@ export interface BoardTable extends RateTerms {
   rateName: string
   tableRateId: number
   session: BoardSession | null
-  requests: { requestId: number; guestName: string | null; chargeBy: number | null; createdDate: string; expiresAt: string }[]
+  requests: { requestId: number; guestName: string | null; createdDate: string; expiresAt: string }[]
   help: { helpRequestId: number; createdDate: string } | null
 }
 

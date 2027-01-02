@@ -40,13 +40,13 @@ public class SessionRepository(Db db)
         ORDER BY CASE WHEN Status = 1 THEN 0 ELSE 1 END, SessionId DESC
         """, new { deviceId, since }));
 
-    public Task<int> Start(string code, SnookerTable table, int chargeBy, DateTime start, int blockMinutes, string? guestName, int? deviceId, int by) => db.Insert("""
+    public Task<int> Start(string code, SnookerTable table, DateTime start, int blockMinutes, string? guestName, int? deviceId, int by) => db.Insert("""
         INSERT INTO TableSessions (SessionCode, TableId, CustomerId, StartTime, TableRateId, ChargeBy, RatePerFrame, RatePerMinute, MinimumType, MinimumMinutes, MinimumAmount,
             ChargeBlockMinutes, GuestName, GuestDeviceId, CreatedBy, ModifiedBy)
-        SELECT @code, @TableId, c.CustomerId, @start, @TableRateId, @chargeBy, @RatePerFrame, @RatePerMinute, @MinimumType, @MinimumMinutes, @MinimumAmount,
+        SELECT @code, @TableId, c.CustomerId, @start, @TableRateId, @ChargeBy, @RatePerFrame, @RatePerMinute, @MinimumType, @MinimumMinutes, @MinimumAmount,
             @blockMinutes, @guestName, @deviceId, @by, @by
         FROM Customers c WHERE c.IsAnonymous = 1
-        """, new { code, table.TableId, start, table.TableRateId, chargeBy, table.RatePerFrame, table.RatePerMinute, table.MinimumType, table.MinimumMinutes, table.MinimumAmount, blockMinutes, guestName, deviceId, by });
+        """, new { code, table.TableId, start, table.TableRateId, table.ChargeBy, table.RatePerFrame, table.RatePerMinute, table.MinimumType, table.MinimumMinutes, table.MinimumAmount, blockMinutes, guestName, deviceId, by });
 
     public Task Stop(int sessionId, DateTime end, int playedMinutes, decimal charge, int by) => db.Execute("""
         UPDATE TableSessions SET Status = 2, EndTime = @end, PlayedMinutes = @playedMinutes, TableCharge = @charge, LinkCode = NULL,
@@ -63,17 +63,17 @@ public class SessionRepository(Db db)
         new { sessionId, tableId, by });
 
     /// <summary>Closes what was played so far and continues at the price of the new table.</summary>
-    public async Task ChangeRate(TableSession s, Charge soFar, int frames, DateTime at, SnookerTable table, int chargeBy, int by)
+    public async Task ChangeRate(TableSession s, Charge soFar, int frames, DateTime at, SnookerTable table, int by)
     {
         await db.Execute("""
             INSERT INTO SessionParts (SessionId, TableId, ChargeBy, RatePerMinute, RatePerFrame, Frames, PlayedMinutes, Amount, EndTime, CreatedBy, ModifiedBy)
             VALUES (@SessionId, @TableId, @ChargeBy, @RatePerMinute, @RatePerFrame, @frames, @PlayedMinutes, @Amount, @at, @by, @by)
             """, new { s.SessionId, s.TableId, s.ChargeBy, s.RatePerMinute, s.RatePerFrame, frames, soFar.PlayedMinutes, soFar.Amount, at, by });
         await db.Execute("""
-            UPDATE TableSessions SET TableRateId = @TableRateId, ChargeBy = @chargeBy, RatePerFrame = @RatePerFrame, RatePerMinute = @RatePerMinute,
+            UPDATE TableSessions SET TableRateId = @TableRateId, ChargeBy = @ChargeBy, RatePerFrame = @RatePerFrame, RatePerMinute = @RatePerMinute,
                 MinimumType = @MinimumType, MinimumMinutes = @MinimumMinutes, MinimumAmount = @MinimumAmount, Frames = 0, StopRequestedAt = NULL
             WHERE SessionId = @SessionId
-            """, new { s.SessionId, table.TableRateId, chargeBy, table.RatePerFrame, table.RatePerMinute, table.MinimumType, table.MinimumMinutes, table.MinimumAmount });
+            """, new { s.SessionId, table.TableRateId, table.ChargeBy, table.RatePerFrame, table.RatePerMinute, table.MinimumType, table.MinimumMinutes, table.MinimumAmount });
     }
 
     public Task SetFrames(int sessionId, int frames, int by) => db.Execute(

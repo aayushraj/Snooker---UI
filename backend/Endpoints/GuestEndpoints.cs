@@ -8,7 +8,7 @@ public static class GuestEndpoints
 {
     private const string Cookie = "sc_guest";
 
-    public record PlayInput(string? Name, int? ChargeBy);
+    public record PlayInput(string? Name);
     public record ConnectInput(string? Code);
     public record HelpInput(bool AtMyGame);
 
@@ -20,7 +20,7 @@ public static class GuestEndpoints
             await guests.View(code, await guests.Device(http.Request.Cookies[Cookie])));
 
         group.MapPost("/request", async (string code, PlayInput input, HttpContext http, GuestService guests) =>
-            await guests.RequestToPlay(code, await DeviceOrNew(http, guests), input.Name, input.ChargeBy));
+            await guests.RequestToPlay(code, await DeviceOrNew(http, guests), input.Name));
 
         group.MapPost("/cancel-request", async (HttpContext http, GuestService guests) => await guests.CancelRequest(await KnownDevice(http, guests)));
         group.MapPost("/request-stop", async (HttpContext http, GuestService guests) => await guests.RequestStop(await KnownDevice(http, guests)));

@@ -67,8 +67,8 @@ public class ConfigService(Db db, TableRepository tables, SessionRepository sess
 
     public async Task SaveRate(int? rateId, SaveRate input, CurrentUser me)
     {
-        if (input.ChargeBy is not (ChargeCalculator.ByMinute or ChargeCalculator.ByFrame or ChargeCalculator.CustomerChooses)) throw AppException.Invalid("Choose how to charge.");
-        bool byMinute = input.ChargeBy != ChargeCalculator.ByFrame, byFrame = input.ChargeBy != ChargeCalculator.ByMinute;
+        if (input.ChargeBy is not (ChargeCalculator.ByMinute or ChargeCalculator.ByFrame)) throw AppException.Invalid("Choose how to charge.");
+        bool byMinute = input.ChargeBy == ChargeCalculator.ByMinute, byFrame = !byMinute;
         if (byMinute && input.RatePerMinute is < 0 or > 100_000) throw AppException.Invalid("Enter a valid price per minute.");
         if (byFrame && (input.RatePerFrame is < 0 or > 1_000_000 || input.RatePerFrame != ChargeCalculator.Money(input.RatePerFrame))) throw AppException.Invalid("Enter a valid price per frame.");
         if (input.MinimumType is not (ChargeCalculator.MinimumByTime or ChargeCalculator.MinimumByAmount)) throw AppException.Invalid("Choose the kind of minimum.");

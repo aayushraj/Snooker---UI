@@ -121,7 +121,6 @@ public class SessionRequest : BaseEntity
     public DateTime ExpiresAt { get; set; }
     public string? DecisionReason { get; set; }
     public int? SessionId { get; set; }
-    public int? ChargeBy { get; set; }
 }
 
 public static class RequestStatus { public const int Pending = 1, Approved = 2, Rejected = 3, Cancelled = 4, Expired = 5; }

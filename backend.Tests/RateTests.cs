@@ -8,7 +8,6 @@ public class RateTests(Club club) : IClassFixture<Club>
 {
     private static object Minute(decimal price, int minimum = 0) => new { rateName = "minute", chargeBy = 1, ratePerMinute = price, minimumType = 1, minimumMinutes = minimum, minimumAmount = 0 };
     private static object Frame(decimal price) => new { rateName = "frame", chargeBy = 2, ratePerMinute = 0, ratePerFrame = price, minimumType = 1, minimumMinutes = 0, minimumAmount = 0 };
-    private static readonly object Both = new { rateName = "both", chargeBy = 3, ratePerMinute = 5, ratePerFrame = 120, minimumType = 1, minimumMinutes = 30, minimumAmount = 0 };
 
     private async Task<int> Start(int table, object? body = null) => (await club.Admin.Post($"/api/tables/{table}/start", body ?? new { })).Int("sessionId");
 
@@ -16,7 +15,7 @@ public class RateTests(Club club) : IClassFixture<Club>
         await club.Admin.Get($"/api/invoices/{(await club.Admin.Post($"/api/sessions/{session}/stop", body ?? new { atRequestedTime = false })).Int("invoiceId")}");
 
     private async Task<bool> Move(int session, int table, object? body = null) =>
-        (await club.Admin.Post($"/api/sessions/{session}/transfer", body ?? new { tableId = table })).GetProperty("rateChanged").GetBoolean();
+        (await club.Admin.Post($"/api/sessions/{session}/transfer", body ?? new { tableId = table, rateChangeConfirmed = true })).GetProperty("rateChanged").GetBoolean();
 
     private static string[] Lines(JsonElement invoice) =>
         [.. invoice.GetProperty("lines").EnumerateArray().Select(l => $"{l.GetProperty("description").GetString()!.Split(": ")[1]} = {l.Money("lineTotal"):0}")];
@@ -41,23 +40,17 @@ public class RateTests(Club club) : IClassFixture<Club>
         var (other, _) = await club.NewTable(Minute(5));
         var byMinute = await Start(other);
         await Http.Refused(HttpStatusCode.Conflict, () => club.Admin.Post($"/api/sessions/{byMinute}/frames", new { frames = 2 }));
-        await Http.Refused(HttpStatusCode.Conflict, () => Start(table, new { chargeBy = 1 }));
     }
 
     [Fact]
-    public async Task The_customer_chooses_minute_or_frame()
+    public async Task A_different_rate_must_be_confirmed()
     {
-        var (table, qr) = await club.NewTable(Both);
-        var phone = club.CreateClient();
-        await phone.Post($"/api/guest/{qr}/request", new { name = "Sita", chargeBy = 2 });
-        var request = (await club.BoardTable(table)).GetProperty("requests")[0];
-        Assert.Equal(2, request.Int("chargeBy"));
-        await club.Admin.Post($"/api/requests/{request.Int("requestId")}/approve");
-        Assert.Equal(2, (await phone.Get($"/api/guest/{qr}")).GetProperty("session").Int("chargeBy"));
-
-        var (single, singleQr) = await club.NewTable(Minute(5));
-        await Http.Refused(HttpStatusCode.Conflict, () => club.CreateClient().Post($"/api/guest/{singleQr}/request", new { chargeBy = 2 }));
-        Assert.Equal(1, (await club.BoardTable(single)).Int("chargeBy"));
+        var (from, _) = await club.NewTable(Minute(5));
+        var (to, _) = await club.NewTable(Minute(8));
+        var session = await Start(from);
+        await Http.Refused(HttpStatusCode.Conflict, () => Move(session, to, new { tableId = to }));
+        Assert.Equal(5m, (await club.BoardTable(from)).GetProperty("session").Money("ratePerMinute")); // nothing moved
+        Assert.True(await Move(session, to));
     }
 
     [Fact]
@@ -89,9 +82,9 @@ public class RateTests(Club club) : IClassFixture<Club>
         var (equal, _) = await club.NewTable(Minute(5));
         var session = await Start(from);
         await club.Admin.Put($"/api/config/rates/{rate}", Minute(50)); // a new price is for new games
-        Assert.False(await Move(session, same));
+        Assert.False(await Move(session, same, new { tableId = same }));
         Assert.Equal(5m, (await club.BoardTable(same)).GetProperty("session").Money("ratePerMinute"));
-        Assert.False(await Move(session, equal));
+        Assert.False(await Move(session, equal, new { tableId = equal }));
         Assert.Single(Lines(await Stop(session)));
     }
 
@@ -100,13 +93,13 @@ public class RateTests(Club club) : IClassFixture<Club>
     {
         var (frame, _) = await club.NewTable(Frame(120));
         var (minute, _) = await club.NewTable(Minute(5));
-        var (both, _) = await club.NewTable(Both);
+        var (last, _) = await club.NewTable(Frame(100));
         var session = await Start(frame);
-        Assert.True(await Move(session, minute, new { tableId = minute, frames = 2 }));
+        Assert.True(await Move(session, minute, new { tableId = minute, rateChangeConfirmed = true, frames = 2 }));
         await club.PretendStarted(session, 10);
-        Assert.True(await Move(session, both, new { tableId = both, chargeBy = 2 }));
+        Assert.True(await Move(session, last));
         var lines = Lines(await Stop(session, new { frames = 1 }));
-        Assert.Equal(("2 frames = 240", "1 frame = 120"), (lines[0], lines[2]));
+        Assert.Equal(("2 frames = 240", "1 frame = 100"), (lines[0], lines[2]));
         Assert.Matches("played 1[01] min = 5[05]", lines[1]);
     }
 
@@ -114,6 +107,6 @@ public class RateTests(Club club) : IClassFixture<Club>
     public async Task A_rate_needs_a_sensible_price()
     {
         await Http.Refused(HttpStatusCode.BadRequest, () => club.NewTable(Frame(-1)));
-        await Http.Refused(HttpStatusCode.BadRequest, () => club.NewTable(new { rateName = "x", chargeBy = 4, ratePerMinute = 5, minimumType = 1 }));
+        await Http.Refused(HttpStatusCode.BadRequest, () => club.NewTable(new { rateName = "x", chargeBy = 3, ratePerMinute = 5, minimumType = 1 }));
     }
 }

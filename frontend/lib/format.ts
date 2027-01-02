@@ -1,4 +1,4 @@
-import { byFrame, byMinute, type RateTerms } from "@/lib/api"
+import { byFrame, type RateTerms } from "@/lib/api"
 
 let currency = "NPR"
 let timeZone: string | undefined
@@ -29,14 +29,12 @@ const plainNumber = (n: number) => n.toLocaleString("en-IN", { maximumFractionDi
 
 const price = (n: number) => `${currency === "NPR" ? "Rs" : currency} ${plainNumber(n)}`
 
-export const rateText = (r: RateTerms) =>
-  [r.chargeBy !== byFrame && `${price(r.ratePerMinute)} per minute`, r.chargeBy !== byMinute && `${price(r.ratePerFrame)} per frame`].filter(Boolean).join(" or ")
+export const rateText = (r: RateTerms) => (r.chargeBy === byFrame ? `${price(r.ratePerFrame)} per frame` : `${price(r.ratePerMinute)} per minute`)
 
 export function minimumText(r: RateTerms) {
   const minimum = r.minimumType === 1 ? r.minimumMinutes * r.ratePerMinute : r.minimumAmount
   if (r.chargeBy === byFrame || minimum <= 0) return "No minimum charge"
-  const text = r.minimumType === 1 ? `Minimum ${r.minimumMinutes} minutes (${money(minimum)})` : `Minimum ${money(minimum)}`
-  return r.chargeBy === byMinute ? text : `${text} by the minute`
+  return r.minimumType === 1 ? `Minimum ${r.minimumMinutes} minutes (${money(minimum)})` : `Minimum ${money(minimum)}`
 }
 
 export const framesText = (n: number) => `${n} ${n === 1 ? "frame" : "frames"}`

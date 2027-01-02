@@ -7,12 +7,11 @@ import { FlatTable } from "@/components/flat-table"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { ChargeChoice } from "@/components/charge-choice"
 import { GuestMenu, GuestOrders } from "@/components/guest-food"
 import { InvoiceView } from "@/components/invoice-view"
 import { useAction } from "@/hooks/use-action"
 import { useLive, useServerClock } from "@/hooks/use-live"
-import { api, ApiError, byFrame, byMinute, customerChooses, type GuestSession, type GuestView, post } from "@/lib/api"
+import { api, ApiError, byFrame, byMinute, type GuestSession, type GuestView, post } from "@/lib/api"
 import { clockTime, duration, framesText, minimumText, money, partText, rateText, setFormats } from "@/lib/format"
 
 export function GuestTable() {
@@ -128,7 +127,7 @@ function Visit({ code }: { code: string }) {
             {notice.text && <p>{notice.text}</p>}
           </div>
         )}
-        <Landing view={view} busy={busy} name={name} onName={setName} onPlay={(chargeBy) => send("request", { name, chargeBy })} onConnect={(c) => send("connect", { code: c }, "Phone connected")} />
+        <Landing view={view} busy={busy} name={name} onName={setName} onPlay={() => send("request", { name })} onConnect={(c) => send("connect", { code: c }, "Phone connected")} />
       </>
     )
   }
@@ -177,10 +176,9 @@ function Landing({ view, busy, name, onName, onPlay, onConnect }: {
   busy: boolean
   name: string
   onName: (name: string) => void
-  onPlay: (chargeBy: number | null) => void
+  onPlay: () => void
   onConnect: (code: string) => void
 }) {
-  const [chargeBy, setChargeBy] = React.useState(byMinute)
   const [linkCode, setLinkCode] = React.useState("")
   const [hasCode, setHasCode] = React.useState(false)
   const { table } = view
@@ -204,14 +202,13 @@ function Landing({ view, busy, name, onName, onPlay, onConnect }: {
           className="space-y-3"
           onSubmit={(e) => {
             e.preventDefault()
-            onPlay(table.chargeBy === customerChooses ? chargeBy : null)
+            onPlay()
           }}
         >
           <div className="space-y-2">
             <Label htmlFor="name">Your name (optional)</Label>
             <Input id="name" className="h-12 bg-background/60 text-base md:text-base" maxLength={100} autoComplete="name" value={name} onChange={(e) => onName(e.target.value)} />
           </div>
-          {table.chargeBy === customerChooses && <ChargeChoice rate={table} value={chargeBy} onChange={setChargeBy} />}
           <Button type="submit" className={big} disabled={busy}>
             <span className="truncate">Play on {table.label}</span>
           </Button>
