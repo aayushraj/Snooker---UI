@@ -29,11 +29,13 @@ services.AddScoped<Db>();
 services.AddScoped<UserRepository>().AddScoped<RoleRepository>().AddScoped<SettingRepository>().AddScoped<AuditRepository>()
     .AddScoped<TableRepository>().AddScoped<SessionRepository>().AddScoped<GuestRepository>().AddScoped<InvoiceRepository>()
     .AddScoped<OrderRepository>().AddScoped<MenuRepository>()
-    .AddScoped<WaitingRepository>().AddScoped<ReservationRepository>();
+    .AddScoped<WaitingRepository>().AddScoped<ReservationRepository>()
+    .AddScoped<MemberRepository>().AddScoped<StockRepository>();
 services.AddScoped<AccountService>().AddScoped<UserService>().AddScoped<ConfigService>()
     .AddScoped<SessionService>().AddScoped<BillingService>().AddScoped<GuestService>()
     .AddScoped<MenuService>().AddScoped<OrderService>()
-    .AddScoped<Availability>().AddScoped<WaitingService>().AddScoped<ReservationService>();
+    .AddScoped<Availability>().AddScoped<WaitingService>().AddScoped<ReservationService>()
+    .AddScoped<MemberService>().AddScoped<StockService>();
 
 services.AddSignalR();
 services.AddExceptionHandler<ErrorHandler>();
@@ -82,6 +84,7 @@ api.MapStaff();
 api.MapConfig();
 api.MapOrders();
 api.MapBookings();
+api.MapMembers();
 app.MapHub<StaffHub>("/hubs/staff").RequirePermission(Permissions.SessionView);
 app.MapHub<TableHub>("/hubs/table");
 

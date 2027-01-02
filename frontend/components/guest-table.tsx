@@ -13,7 +13,7 @@ import { InvoiceView } from "@/components/invoice-view"
 import { useAction } from "@/hooks/use-action"
 import { useLive, useServerClock } from "@/hooks/use-live"
 import { api, ApiError, byFrame, byMinute, type GuestSession, type GuestView, post } from "@/lib/api"
-import { clockTime, duration, framesText, minimumText, money, partText, rateText, setFormats } from "@/lib/format"
+import { discountText, clockTime, duration, framesText, minimumText, money, partText, rateText, setFormats } from "@/lib/format"
 
 export function GuestTable() {
   const [code, setCode] = React.useState<string | null>()
@@ -86,7 +86,7 @@ function Visit({ code }: { code: string }) {
   let status: { text: string; color: string }
   if (playing) {
     status = session.stopRequestedAt ? { text: "Stopping", color: "text-stop" } : { text: "Playing", color: "" }
-    content = <Playing session={session} now={now} busy={busy} onStop={() => send("request-stop")} />
+    content = <Playing session={session} now={now} busy={busy} onStop={() => send("request-stop")} onMember={(number) => send("member", { number }, "The staff will check it")} />
   } else if (request?.status === 1) {
     status = { text: "Waiting", color: "text-wait" }
     content = (
@@ -265,7 +265,7 @@ function Landing({ view, busy, name, onName, onPlay, onJoin, onConnect }: {
   )
 }
 
-function Playing({ session: s, now, busy, onStop }: { session: GuestSession; now: number; busy: boolean; onStop: () => void }) {
+function Playing({ session: s, now, busy, onStop, onMember }: { session: GuestSession; now: number; busy: boolean; onStop: () => void; onMember: (number: string) => void }) {
   const [asking, setAsking] = React.useState(false)
   const stopped = s.stopRequestedAt
   return (
@@ -279,19 +279,20 @@ function Playing({ session: s, now, busy, onStop }: { session: GuestSession; now
               {duration(s.startTime, stopped ? new Date(stopped).getTime() : now)}
             </p>
           </div>
-          <div className="text-right">
+          <div className="ml-auto text-right">
             <p className="text-muted-foreground">Estimate so far</p>
-            <p className="font-display text-3xl font-semibold leading-tight tabular-nums">{money((s.estimatedCharge ?? 0) + s.ordersTotal)}</p>
+            <p className="font-display text-3xl font-semibold leading-tight tabular-nums">{money((s.estimatedCharge ?? 0) + s.ordersTotal - s.estimatedDiscount)}</p>
           </div>
         </div>
         {s.chargeBy === byFrame && <p className="mt-2 font-semibold">{framesText(s.frames)} counted by the staff</p>}
-        {(s.parts.length > 0 || s.ordersTotal > 0) && (
+        {(s.parts.length > 0 || s.ordersTotal > 0 || s.estimatedDiscount > 0) && (
           <ul className="mt-2 text-sm">
             {s.parts.map((p) => (
               <li key={p.sessionPartId}>{p.tableLabel}: {partText(p)}</li>
             ))}
             <li>{s.tableLabel}: {money((s.estimatedCharge ?? 0) - s.parts.reduce((sum, p) => sum + p.amount, 0))}</li>
-            {s.ordersTotal > 0 && <li>Food and drinks: {money(s.ordersTotal)}</li>}
+            {s.ordersTotal > 0 && <li>Orders: {money(s.ordersTotal)}</li>}
+            {s.estimatedDiscount > 0 && <li className="text-free">Your discount: - {money(s.estimatedDiscount)}</li>}
           </ul>
         )}
         <p className="mt-2 text-sm text-muted-foreground">
@@ -300,6 +301,7 @@ function Playing({ session: s, now, busy, onStop }: { session: GuestSession; now
         </p>
         {s.reservedFrom && <p className="mt-2 text-wait">This table is reserved from {clockTime(s.reservedFrom)}.</p>}
       </div>
+      <Membership session={s} busy={busy} onMember={onMember} />
       {stopped ? (
         <div role="status" className="rounded-xl bg-wait/15 p-3 text-wait">
           <p className="font-semibold">Waiting for the staff</p>
@@ -326,6 +328,42 @@ function Playing({ session: s, now, busy, onStop }: { session: GuestSession; now
         </Button>
       )}
     </>
+  )
+}
+
+/** The customer's plan, or a way to say they have one. The staff check it, so a number alone gives nobody a discount. */
+function Membership({ session: s, busy, onMember }: { session: GuestSession; busy: boolean; onMember: (number: string) => void }) {
+  const [asking, setAsking] = React.useState(false)
+  const [number, setNumber] = React.useState("")
+  if (s.member)
+    return (
+      <p className="break-words rounded-xl bg-free/12 p-3">
+        <b>{s.member.fullName}</b>{s.member.planName ? `, ${s.member.planName}. ${discountText(s.member)}.` : ". You have no plan now."}
+      </p>
+    )
+  if (s.claimedMember) return <p role="status" className="text-wait">The staff are checking your membership.</p>
+  if (!asking)
+    return (
+      <Button variant="link" className="h-11 self-start px-0 text-base" onClick={() => setAsking(true)}>
+        I am a member
+      </Button>
+    )
+  return (
+    <form
+      className="flex items-end gap-2"
+      onSubmit={(e) => {
+        e.preventDefault()
+        onMember(number)
+      }}
+    >
+      <div className="min-w-0 flex-1 space-y-2">
+        <Label htmlFor="member-number">Your phone or member number</Label>
+        <Input id="member-number" required autoFocus className="h-12 bg-background/60 text-base md:text-base" maxLength={30} value={number} onChange={(e) => setNumber(e.target.value)} />
+      </div>
+      <Button type="submit" size="lg" className="h-12" disabled={busy}>
+        Send
+      </Button>
+    </form>
   )
 }
 

@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { BarChart3, CalendarClock, ChevronDown, CreditCard, Home, LogOut, Menu, Settings, Table, Users, UtensilsCrossed, WifiOff, BookOpen } from "lucide-react"
+import { BadgePercent, BarChart3, CalendarClock, Contact, ChevronDown, CreditCard, Home, LogOut, Menu, Package, Settings, Table, Users, UtensilsCrossed, WifiOff, BookOpen } from "lucide-react"
 import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -10,8 +10,11 @@ import { BillingSection } from "@/components/billing-section"
 import { DashboardStats } from "@/components/dashboard-stats"
 import { ClubSettings } from "@/components/staff/club-settings"
 import { BookingsSection } from "@/components/staff/bookings-section"
+import { MembersSection } from "@/components/staff/members-section"
 import { MenuSection } from "@/components/staff/menu-section"
 import { OrdersSection } from "@/components/staff/orders-section"
+import { PlansSection } from "@/components/staff/plans-section"
+import { StockSection } from "@/components/staff/stock-section"
 import { StaffContext } from "@/components/staff/context"
 import { InvoiceDialog } from "@/components/staff/invoice-dialog"
 import { UsersAccess } from "@/components/staff/users-access"
@@ -25,10 +28,13 @@ const sections: { id: string; title: string; icon: typeof Table; permission: str
   { id: "tables", title: "Tables", icon: Table, permission: "SESSION.VIEW", view: TablesOverview },
   { id: "orders", title: "Orders", icon: UtensilsCrossed, permission: "ORDER.MANAGE", view: OrdersSection },
   { id: "bookings", title: "Waiting & reservations", icon: CalendarClock, permission: "QUEUE.MANAGE", also: "RESERVATION.MANAGE", view: BookingsSection },
+  { id: "members", title: "Members", icon: Contact, permission: "CUSTOMER.MANAGE", view: MembersSection },
   { id: "dashboard", title: "Dashboard", icon: Home, permission: "SESSION.VIEW", view: DashboardStats },
   { id: "billing", title: "Billing", icon: CreditCard, permission: "BILLING.VIEW", view: BillingSection },
   { id: "setup", title: "Tables & rates", icon: BarChart3, permission: "TABLE.MANAGE", setup: true, view: TableManagement },
-  { id: "menu", title: "Food menu", icon: BookOpen, permission: "MENU.MANAGE", setup: true, view: MenuSection },
+  { id: "menu", title: "Menu & goods", icon: BookOpen, permission: "MENU.MANAGE", setup: true, view: MenuSection },
+  { id: "stock", title: "Stock", icon: Package, permission: "STOCK.MANAGE", setup: true, view: StockSection },
+  { id: "plans", title: "Plans", icon: BadgePercent, permission: "PLAN.MANAGE", setup: true, view: PlansSection },
   { id: "users", title: "Users & access", icon: Users, permission: "USER.MANAGE", setup: true, view: UsersAccess },
   { id: "settings", title: "Club settings", icon: Settings, permission: "SETTINGS.MANAGE", setup: true, view: ClubSettings },
 ]

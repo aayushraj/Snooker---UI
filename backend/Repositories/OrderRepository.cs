@@ -19,8 +19,8 @@ public class OrderRepository(Db db)
         var orders = await db.Query<Order>($"{Select} WHERE o.Status <> 0 AND ({where}) ORDER BY o.OrderId", args);
         if (orders.Count == 0) return orders;
         var lines = (await db.Query<OrderLine>("""
-            SELECT l.OrderItemId, l.OrderId, CAST(l.Quantity AS INT) AS Quantity, l.UnitPrice, i.ItemName
-            FROM OrderItems l JOIN Items i ON i.ItemId = l.ItemId
+            SELECT l.OrderItemId, l.OrderId, CAST(l.Quantity AS INT) AS Quantity, l.UnitPrice, i.ItemName, CAST(c.ItemType AS INT) AS ItemType
+            FROM OrderItems l JOIN Items i ON i.ItemId = l.ItemId JOIN ItemCategories c ON c.CategoryId = i.CategoryId
             WHERE l.OrderId IN @ids ORDER BY l.OrderItemId
             """, new { ids = orders.Select(o => o.OrderId) })).ToLookup(l => l.OrderId);
         foreach (var o in orders) o.Lines = [.. lines[o.OrderId]];
@@ -70,7 +70,7 @@ public class OrderRepository(Db db)
         SELECT @number, CustomerId, @SessionId, @TableId, @GuestDeviceId, @GuestName, @Notes, @key, @Status, @by, @by FROM Customers WHERE IsAnonymous = 1
         """, new { number, o.SessionId, o.TableId, o.GuestDeviceId, o.GuestName, o.Notes, key, o.Status, by });
 
-    public Task AddLine(int orderId, int itemId, int quantity, decimal price, int by) => db.Execute("""
+    public Task<int> AddLine(int orderId, int itemId, int quantity, decimal price, int by) => db.Insert("""
         INSERT INTO OrderItems (OrderId, ItemId, Quantity, UnitPrice, CreatedBy, ModifiedBy) VALUES (@orderId, @itemId, @quantity, @price, @by, @by)
         """, new { orderId, itemId, quantity, price, by });
 
@@ -97,33 +97,36 @@ public class OrderRepository(Db db)
 public class MenuRepository(Db db)
 {
     public Task<List<ItemCategory>> Categories() =>
-        db.Query<ItemCategory>("SELECT CategoryId, CategoryName FROM ItemCategories WHERE Status <> 0 AND ItemType = 1 ORDER BY CategoryId");
+        db.Query<ItemCategory>("SELECT CategoryId, CategoryName, CAST(ItemType AS INT) AS ItemType FROM ItemCategories WHERE Status <> 0 ORDER BY ItemType, CategoryId");
 
     private const string Select = """
-        SELECT i.ItemId, i.CategoryId, i.ItemName, i.Description, i.SellingPrice, i.IsAvailable
-        FROM Items i JOIN ItemCategories c ON c.CategoryId = i.CategoryId AND c.ItemType = 1 AND c.Status <> 0
-        WHERE i.Status <> 0 AND i.IsSellable = 1
+        SELECT i.ItemId, i.CategoryId, i.ItemName, i.Description, i.SellingPrice, i.IsAvailable, i.IsStockTracked, CAST(c.ItemType AS INT) AS ItemType, CAST(i.ReorderLevel AS INT) AS ReorderLevel,
+               CASE WHEN i.IsStockTracked = 1 THEN CAST(ISNULL((SELECT SUM(Quantity) FROM StockTransactions WHERE ItemId = i.ItemId AND Status <> 0), 0) AS INT) END AS InStock
+        FROM Items i JOIN ItemCategories c ON c.CategoryId = i.CategoryId AND c.Status <> 0
+        WHERE i.Status <> 0
         """;
 
-    public Task<List<MenuItem>> Items() => db.Query<MenuItem>($"{Select} ORDER BY i.ItemName");
+    /// <summary>What can be sold: food, and goods at the counter.</summary>
+    public Task<List<MenuItem>> Items() => db.Query<MenuItem>($"{Select} AND c.ItemType <> 3 ORDER BY i.ItemName");
+
+    public Task<List<MenuItem>> AllItems() => db.Query<MenuItem>($"{Select} ORDER BY i.ItemName");
 
     public Task<MenuItem?> Find(int itemId) => db.First<MenuItem>($"{Select} AND i.ItemId = @itemId", new { itemId });
 
-    public Task<int> CreateCategory(string name, int by) =>
-        db.Insert("INSERT INTO ItemCategories (CategoryName, ItemType, CreatedBy, ModifiedBy) VALUES (@name, 1, @by, @by)", new { name, by });
+    public Task<int> CreateCategory(string name, int itemType, int by) =>
+        db.Insert("INSERT INTO ItemCategories (CategoryName, ItemType, CreatedBy, ModifiedBy) VALUES (@name, @itemType, @by, @by)", new { name, itemType, by });
 
     public Task UpdateCategory(int categoryId, string name, int status, int by) => db.Execute("""
         UPDATE ItemCategories SET CategoryName = @name, Status = @status, ModifiedBy = @by, ModifiedDate = SYSUTCDATETIME() WHERE CategoryId = @categoryId
         """, new { categoryId, name, status, by });
 
-    /// <remarks>Stock is not counted yet, so nothing is stock tracked.</remarks>
     public Task<int> CreateItem(string code, MenuItem item, int by) => db.Insert("""
-        INSERT INTO Items (ItemCode, CategoryId, ItemName, Description, SellingPrice, IsAvailable, IsStockTracked, CreatedBy, ModifiedBy)
-        VALUES (@code, @CategoryId, @ItemName, @Description, @SellingPrice, @IsAvailable, 0, @by, @by)
-        """, new { code, item.CategoryId, item.ItemName, item.Description, item.SellingPrice, item.IsAvailable, by });
+        INSERT INTO Items (ItemCode, CategoryId, ItemName, Description, SellingPrice, IsAvailable, IsStockTracked, ReorderLevel, IsSellable, CreatedBy, ModifiedBy)
+        VALUES (@code, @CategoryId, @ItemName, @Description, @SellingPrice, @IsAvailable, @IsStockTracked, @ReorderLevel, @sellable, @by, @by)
+        """, new { code, item.CategoryId, item.ItemName, item.Description, item.SellingPrice, item.IsAvailable, item.IsStockTracked, item.ReorderLevel, sellable = item.ItemType != ItemType.Own, by });
 
     public Task UpdateItem(MenuItem item, int status, int by) => db.Execute("""
         UPDATE Items SET CategoryId = @CategoryId, ItemName = @ItemName, Description = @Description, SellingPrice = @SellingPrice,
-            IsAvailable = @IsAvailable, Status = @status, ModifiedBy = @by, ModifiedDate = SYSUTCDATETIME() WHERE ItemId = @ItemId
-        """, new { item.ItemId, item.CategoryId, item.ItemName, item.Description, item.SellingPrice, item.IsAvailable, status, by });
+            IsAvailable = @IsAvailable, IsStockTracked = @IsStockTracked, ReorderLevel = @ReorderLevel, IsSellable = @sellable, Status = @status, ModifiedBy = @by, ModifiedDate = SYSUTCDATETIME() WHERE ItemId = @ItemId
+        """, new { item.ItemId, item.CategoryId, item.ItemName, item.Description, item.SellingPrice, item.IsAvailable, item.IsStockTracked, item.ReorderLevel, sellable = item.ItemType != ItemType.Own, status, by });
 }

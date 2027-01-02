@@ -58,9 +58,8 @@ dotnet test backend.Tests
 - [x] Login, roles and permissions, live updates
 - [x] A full visit: scan, request, approve, timer, stop, bill, payment, receipt
 - [x] Each rate is by the minute or by the frame, decided in the setup; moving a game to a table with another rate asks first, then continues at that rate, and the customer is told
-- [x] Food and drinks: menu, orders from the phone (also for people who are not playing) or through the staff, one bill with the game (no stock or pictures yet)
+- [x] Food and drinks: menu, orders from the phone (also for people who are not playing) or through the staff, one bill with the game (no pictures yet)
 - [x] One waiting list for the club (join by phone or through the staff, invitation with a time limit) and reservations taken by the staff
-- [ ] Members, KYC, discounts and stock
-- [ ] Tournaments, loyalty points and reports
-
-`frontend/components/upcoming` holds earlier screens for the unbuilt stages. They show sample data and are not connected.
+- [x] Members: registration, identity check with documents, plans with a fee and a discount, extra discounts with a reason. A phone can only say "I am a member"; the staff check it
+- [x] Goods for sale and stock: what arrives, is sold, lost or counted. ID pictures are kept in the database, so they are in its backups
+- [ ] Tournaments, schemes, vouchers, loyalty points and reports

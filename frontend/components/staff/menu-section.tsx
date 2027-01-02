@@ -16,6 +16,7 @@ import { api, type MenuCategory, type MenuItem } from "@/lib/api"
 import { money } from "@/lib/format"
 
 const base = "/config/menu"
+const kinds: Record<number, string> = { 1: "Food and drinks", 2: "Goods for sale, such as cues and shirts", 3: "The club's own things, such as chairs (never sold)" }
 
 export function MenuSection() {
   const { version } = useStaff()
@@ -32,7 +33,7 @@ export function MenuSection() {
   const toggle = (i: MenuItem) => run(async () => { await api(`${base}/items/${i.itemId}`, "PUT", { ...i, isAvailable: !i.isAvailable }); await load() })
   return (
     <>
-      <PageHeader title="Food menu" description="A new price is for new orders. Orders already sent keep theirs.">
+      <PageHeader title="Menu & goods" description="Customers order food and drinks on their phone. Goods are sold at the counter.">
         <Button className="h-11" onClick={() => setCategory({})}>
           <Plus className="size-4" /> Add category
         </Button>
@@ -42,7 +43,10 @@ export function MenuSection() {
         {menu.map((c) => (
           <Card key={c.categoryId} role="region" aria-label={c.categoryName}>
             <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
-              <CardTitle className="min-w-0 break-words">{c.categoryName}</CardTitle>
+              <CardTitle className="min-w-0 break-words">
+                {c.categoryName}
+                {c.itemType !== 1 && <span className="mt-1 block text-sm font-normal text-muted-foreground">{c.itemType === 2 ? "Goods for sale" : "Not for sale"}</span>}
+              </CardTitle>
               <div className="flex shrink-0 gap-2">
                 <Button size="sm" variant="outline" aria-label={`Edit ${c.categoryName}`} onClick={() => setCategory(c)}>
                   Edit
@@ -58,15 +62,17 @@ export function MenuSection() {
                 <div key={i.itemId} className="flex items-center justify-between gap-3 py-3">
                   <div className="min-w-0">
                     <p className="break-words font-medium">
-                      {i.itemName} {!i.isAvailable && <Badge variant="secondary">Sold out</Badge>}
+                      {i.itemName} {c.itemType !== 3 && (!i.isAvailable || (i.inStock != null && i.inStock <= 0)) && <Badge variant="secondary">Sold out</Badge>}
                     </p>
                     {i.description && <p className="break-words text-sm text-muted-foreground">{i.description}</p>}
-                    <p className="text-sm tabular-nums text-muted-foreground">{money(i.sellingPrice)}</p>
+                    <p className="text-sm tabular-nums text-muted-foreground">{[c.itemType !== 3 && money(i.sellingPrice), i.inStock != null && `${i.inStock} in stock`].filter(Boolean).join(", ")}</p>
                   </div>
                   <div className="flex shrink-0 gap-2">
-                    <Button size="sm" variant="outline" disabled={busy} aria-label={`${i.itemName}: ${i.isAvailable ? "sold out" : "back on sale"}`} onClick={() => void toggle(i)}>
-                      {i.isAvailable ? "Sold out" : "Back on sale"}
-                    </Button>
+                    {c.itemType !== 3 && (
+                      <Button size="sm" variant="outline" disabled={busy} aria-label={`${i.itemName}: ${i.isAvailable ? "sold out" : "back on sale"}`} onClick={() => void toggle(i)}>
+                        {i.isAvailable ? "Sold out" : "Back on sale"}
+                      </Button>
+                    )}
                     <Button size="sm" variant="outline" aria-label={`Edit ${i.itemName}`} onClick={() => setItem(i)}>
                       Edit
                     </Button>
@@ -90,16 +96,27 @@ interface DialogProps {
 
 function CategoryDialog({ category, onClose, onSaved }: DialogProps & { category: Partial<MenuCategory> }) {
   const [categoryName, setName] = React.useState(category.categoryName ?? "")
+  const [itemType, setType] = React.useState(1)
   const id = category.categoryId
   const path = `${base}/categories${id ? `/${id}` : ""}`
   return (
     <Confirm title={id ? "Edit category" : "Add category"} action="Save" success="Category saved" onClose={onClose}
-      onConfirm={async () => { await api(path, id ? "PUT" : "POST", { categoryName }); await onSaved() }}
+      onConfirm={async () => { await api(path, id ? "PUT" : "POST", { categoryName, itemType }); await onSaved() }}
       extra={id ? { label: "Delete", onClick: async () => { await api(path, "DELETE"); await onSaved() } } : undefined}>
       <div className="space-y-2">
         <Label htmlFor="categoryName">Name</Label>
         <Input id="categoryName" required autoFocus maxLength={50} placeholder="Hot drinks" value={categoryName} onChange={(e) => setName(e.target.value)} />
       </div>
+      {!id && (
+        <div className="space-y-2">
+          <Label htmlFor="itemType">For</Label>
+          <select id="itemType" className={selectClass} value={itemType} onChange={(e) => setType(Number(e.target.value))}>
+            {Object.entries(kinds).map(([kind, label]) => (
+              <option key={kind} value={kind}>{label}</option>
+            ))}
+          </select>
+        </div>
+      )}
     </Confirm>
   )
 }
@@ -110,12 +127,15 @@ function ItemDialog({ item, menu, onClose, onSaved }: DialogProps & { item: Part
     description: item.description ?? "",
     sellingPrice: item.sellingPrice?.toString() ?? "",
     categoryId: item.categoryId!,
+    isStockTracked: item.isStockTracked ?? false,
+    reorderLevel: item.reorderLevel?.toString() ?? "0",
   })
+  const kind = menu.find((c) => c.categoryId === item.categoryId)?.itemType
   const id = item.itemId
   const path = `${base}/items${id ? `/${id}` : ""}`
   return (
     <Confirm title={id ? "Edit item" : "Add item"} action="Save" success="Item saved" onClose={onClose}
-      onConfirm={async () => { await api(path, id ? "PUT" : "POST", { ...form, sellingPrice: Number(form.sellingPrice), isAvailable: item.isAvailable }); await onSaved() }}
+      onConfirm={async () => { await api(path, id ? "PUT" : "POST", { ...form, sellingPrice: Number(form.sellingPrice), reorderLevel: Number(form.reorderLevel), isAvailable: item.isAvailable }); await onSaved() }}
       extra={id ? { label: "Delete", onClick: async () => { await api(path, "DELETE"); await onSaved() } } : undefined}>
       <div className="space-y-2">
         <Label htmlFor="itemName">Name</Label>
@@ -126,19 +146,36 @@ function ItemDialog({ item, menu, onClose, onSaved }: DialogProps & { item: Part
         <Input id="description" maxLength={200} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
       </div>
       <div className="grid grid-cols-2 gap-3">
-        <div className="space-y-2">
-          <Label htmlFor="sellingPrice">Price</Label>
-          <Input id="sellingPrice" required type="number" min="0" step="0.01" value={form.sellingPrice} onChange={(e) => setForm({ ...form, sellingPrice: e.target.value })} />
-        </div>
+        {kind !== 3 && (
+          <div className="space-y-2">
+            <Label htmlFor="sellingPrice">Price</Label>
+            <Input id="sellingPrice" required type="number" min="0" step="0.01" value={form.sellingPrice} onChange={(e) => setForm({ ...form, sellingPrice: e.target.value })} />
+          </div>
+        )}
         <div className="space-y-2">
           <Label htmlFor="categoryId">Category</Label>
           <select id="categoryId" className={selectClass} value={form.categoryId} onChange={(e) => setForm({ ...form, categoryId: Number(e.target.value) })}>
-            {menu.map((c) => (
+            {menu.filter((c) => c.itemType === kind).map((c) => (
               <option key={c.categoryId} value={c.categoryId}>{c.categoryName}</option>
             ))}
           </select>
         </div>
       </div>
+      {kind !== 3 && (
+        <label className="flex min-h-11 cursor-pointer items-center gap-3">
+          <input type="checkbox" className="size-5 shrink-0 accent-[#74c5ff]" checked={form.isStockTracked} onChange={(e) => setForm({ ...form, isStockTracked: e.target.checked })} />
+          <span>
+            Count the stock
+            {form.isStockTracked && !item.isStockTracked && <span className="block text-sm text-wait">It is sold out until you enter under Stock how many there are.</span>}
+          </span>
+        </label>
+      )}
+      {(form.isStockTracked || kind === 3) && (
+        <div className="space-y-2">
+          <Label htmlFor="reorderLevel">Warn when this many or fewer are left</Label>
+          <Input id="reorderLevel" required type="number" min="0" step="1" value={form.reorderLevel} onChange={(e) => setForm({ ...form, reorderLevel: e.target.value })} />
+        </div>
+      )}
     </Confirm>
   )
 }

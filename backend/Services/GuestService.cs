@@ -9,7 +9,7 @@ namespace SnookerClubApi.Services;
 
 /// <summary>What a customer can see and do from their own phone. Everything is limited to the phone's own session.</summary>
 public class GuestService(
-    Db db, TableRepository tables, SessionRepository sessions, GuestRepository guests, InvoiceRepository invoices, OrderRepository orders, MenuRepository menu,
+    Db db, TableRepository tables, SessionRepository sessions, GuestRepository guests, InvoiceRepository invoices, OrderRepository orders, MenuRepository menu, MemberRepository members,
     WaitingRepository waiting, ReservationRepository reservations, WaitingService queue, Availability availability,
     SettingRepository settings, BillingService billing, Notifier notifier, TimeProvider time)
 {
@@ -61,16 +61,20 @@ public class GuestService(
                 myRequest = new { request.RequestId, request.Status, request.DecisionReason, request.ExpiresAt, request.ReservationId, TableLabel = await Label(request.TableId) };
             else if (session is not null)
             {
+                var member = await members.Member(session.CustomerId, now);
+                var charge = session.Status == SessionStatus.Running ? SessionService.TotalUntil(session, session.StopRequestedAt ?? now) : (decimal?)null;
+                var itsOrders = myOrders.Where(o => o.SessionId == session.SessionId).ToList();
                 mySession = new
                 {
                     session.SessionId, session.Status, session.StartTime, session.EndTime, session.StopRequestedAt, session.GuestName,
                     session.ChargeBy, session.RatePerFrame, session.Frames, Parts = SessionService.Parts(session),
                     session.RatePerMinute, session.MinimumType, session.MinimumMinutes, session.MinimumAmount, session.ChargeBlockMinutes,
-                    EstimatedCharge = session.Status == SessionStatus.Running ? SessionService.TotalUntil(session, session.StopRequestedAt ?? now) : (decimal?)null,
-                    OrdersTotal = OrderService.Agreed(myOrders.Where(o => o.SessionId == session.SessionId)),
+                    EstimatedCharge = charge, EstimatedDiscount = Discounts.Estimate(member, charge ?? 0, itsOrders),
+                    Member = Discounts.ForPhone(member), ClaimedMember = session.MemberClaim is not null,
+                    OrdersTotal = OrderService.Agreed(itsOrders),
                     TableLabel = await Label(session.TableId), ReservedFrom = session.Status == SessionStatus.Running ? await ReservedFrom(session.TableId, now) : null,
                 };
-                if (await invoices.IdOfSession(session.SessionId) is { } invoiceId) myInvoice = await billing.Details(invoiceId);
+                if (await invoices.IdOfSession(session.SessionId) is { } invoiceId) myInvoice = await billing.Details(invoiceId, forStaff: false);
             }
         }
 
@@ -87,7 +91,7 @@ public class GuestService(
             },
             WaitingCount = (await waiting.Active()).Count(w => w.Status == WaitingStatus.Waiting), Waiting = myWaiting,
             Request = myRequest, Session = mySession, Invoice = myInvoice,
-            Orders = myOrders.OrderByDescending(o => o.OrderId).Select(OrderService.ForGuest), HasMenu = (await menu.Items()).Count > 0,
+            Orders = myOrders.OrderByDescending(o => o.OrderId).Select(OrderService.ForGuest), HasMenu = (await menu.Items()).Exists(i => i.ItemType == ItemType.Food),
         };
     }
 
@@ -143,6 +147,20 @@ public class GuestService(
             return true;
         });
         if (!cancelled) throw AppException.Conflict("The staff have already answered this request.");
+        await notifier.Changed();
+    }
+
+    /// <summary>Says who is playing. The phone is never told whether the number exists: the staff check it.</summary>
+    public async Task ClaimMember(int deviceId, string? number)
+    {
+        number = Text.Required(number, "Your phone or member number", 30);
+        await db.InTransaction(async () =>
+        {
+            var latest = await sessions.LatestOfDevice(deviceId, time.Now());
+            if (latest is null || await sessions.Lock(latest.SessionId) is not { Status: SessionStatus.Running } session) throw AppException.Conflict("You are not playing right now.");
+            if (await members.Find(session.CustomerId) is not null) throw AppException.Conflict("The staff have already added you.");
+            await members.SetClaim(session.SessionId, number);
+        });
         await notifier.Changed();
     }
 

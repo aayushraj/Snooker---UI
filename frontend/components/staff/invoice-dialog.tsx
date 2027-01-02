@@ -8,10 +8,13 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { InvoiceView } from "@/components/invoice-view"
 import { PrintArea } from "@/components/print-area"
+import { Confirm } from "@/components/staff/confirm"
+import { FindCustomer } from "@/components/staff/find-customer"
 import { useStaff } from "@/components/staff/context"
+import { selectClass } from "@/components/table-management"
 import { useAction } from "@/hooks/use-action"
 import { api, type InvoiceDetails, paymentMethods, post } from "@/lib/api"
-import { money } from "@/lib/format"
+import { discountText, money } from "@/lib/format"
 
 /** Shows a bill, takes payment and prints it. */
 export function InvoiceDialog({ invoiceId, onClose }: { invoiceId: number; onClose: () => void }) {
@@ -21,6 +24,7 @@ export function InvoiceDialog({ invoiceId, onClose }: { invoiceId: number; onClo
   const [method, setMethod] = React.useState(1)
   const [amount, setAmount] = React.useState("")
   const [reference, setReference] = React.useState("")
+  const [changing, setChanging] = React.useState<"member" | "discount" | null>(null)
   const [printing, setPrinting] = React.useState(false)
 
   const load = React.useCallback(async () => setInvoice(await api<InvoiceDetails>(`/invoices/${invoiceId}`)), [invoiceId])
@@ -42,6 +46,22 @@ export function InvoiceDialog({ invoiceId, onClose }: { invoiceId: number; onClo
         {invoice && (
           <>
             <InvoiceView invoice={invoice} />
+            {invoice.member && <p className="break-words text-sm">{invoice.member.customerCode}{invoice.member.planName && `, ${invoice.member.planName}: ${discountText(invoice.member)}`}</p>}
+            {invoice.extraDiscount && <p className="break-words text-sm text-muted-foreground">Extra discount, because: {invoice.extraDiscount.reason}</p>}
+            {invoice.status === 1 && !invoice.isMembershipFee && (
+              <div className="flex flex-wrap gap-2">
+                {can("CUSTOMER.MANAGE") && can("BILLING.PAY") && (
+                  <Button variant="outline" className="h-11 flex-1" onClick={() => setChanging("member")}>
+                    {invoice.member ? "Change the member" : "Add a member"}
+                  </Button>
+                )}
+                {can("DISCOUNT.GIVE") && (
+                  <Button variant="outline" className="h-11 flex-1" onClick={() => setChanging("discount")}>
+                    {invoice.extraDiscount ? "Change the extra discount" : "Extra discount"}
+                  </Button>
+                )}
+              </div>
+            )}
             {open && can("BILLING.PAY") && (
               <form
                 className="space-y-3 rounded-lg bg-muted p-3"
@@ -87,9 +107,47 @@ export function InvoiceDialog({ invoiceId, onClose }: { invoiceId: number; onClo
                 <InvoiceView invoice={invoice} paper />
               </PrintArea>
             )}
+            {changing === "member" && (
+              <FindCustomer title="Whose bill is this?" description="The discount of their plan is taken off." current={invoice.member?.fullName} onClose={() => setChanging(null)}
+                onPick={async (c) => { await post(`/invoices/${invoiceId}/member`, { customerId: c?.customerId ?? null }); setAmount(""); await load() }} />
+            )}
+            {changing === "discount" && <ExtraDiscount invoice={invoice} onClose={() => setChanging(null)} onSaved={async () => { setAmount(""); await load() }} />}
           </>
         )}
       </DialogContent>
     </Dialog>
+  )
+}
+
+function ExtraDiscount({ invoice, onClose, onSaved }: { invoice: InvoiceDetails; onClose: () => void; onSaved: () => Promise<void> }) {
+  const now = invoice.extraDiscount
+  const [type, setType] = React.useState(now?.type ?? 1)
+  const [value, setValue] = React.useState(now?.value.toString() ?? "")
+  const [reason, setReason] = React.useState(now?.reason ?? "")
+  const save = (body: object) => async () => {
+    await post(`/invoices/${invoice.invoiceId}/discount`, body)
+    await onSaved()
+  }
+  return (
+    <Confirm title="Extra discount" description="It comes off after the discount of the plan. The customer sees the amount, and only the staff see the reason." action="Save" success="Bill changed" disabled={!(Number(value) > 0) || !reason.trim()} onClose={onClose}
+      onConfirm={save({ type, value: Number(value), reason })} extra={now ? { label: "Take it away", onClick: save({ type, value: 0 }) } : undefined}>
+      <div className="grid grid-cols-2 gap-3">
+        <div className="space-y-2">
+          <Label htmlFor="extra-value">Discount</Label>
+          <Input id="extra-value" required autoFocus type="number" min="0.01" max={type === 1 ? 100 : invoice.subTotal} step="0.01" value={value} onChange={(e) => setValue(e.target.value)} />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="extra-type">In</Label>
+          <select id="extra-type" className={selectClass} value={type} onChange={(e) => setType(Number(e.target.value))}>
+            <option value={1}>Percent</option>
+            <option value={2}>Rupees</option>
+          </select>
+        </div>
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="extra-reason">Reason</Label>
+        <Input id="extra-reason" required maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} />
+      </div>
+    </Confirm>
   )
 }

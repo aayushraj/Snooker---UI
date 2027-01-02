@@ -29,7 +29,7 @@ export function OrdersSection() {
   if (!board) return <p className="text-muted-foreground">Loading orders…</p>
   return (
     <>
-      <PageHeader title="Orders" description="Food and drinks. What players order goes on the bill of their game.">
+      <PageHeader title="Orders" description="Food, drinks and goods. What players order goes on the bill of their game.">
         <div className="flex gap-2">
           <Button variant="outline" className="h-11" onClick={() => setSoldOut(true)}>
             Sold out…
@@ -157,9 +157,9 @@ function SoldOut({ onClose }: { onClose: () => void }) {
         {menu?.flatMap((c) => c.items).map((i) => (
           <li key={i.itemId}>
             <label className="flex min-h-12 cursor-pointer items-center gap-3">
-              <input type="checkbox" className="size-5 accent-[#74c5ff]" checked={!i.isAvailable} disabled={busy}
+              <input type="checkbox" className="size-5 accent-[#74c5ff]" checked={!i.isAvailable} disabled={busy || (i.inStock != null && i.inStock <= 0)}
                 onChange={() => void run(async () => { await post(`/menu/items/${i.itemId}/available`, { isAvailable: !i.isAvailable }); await load() })} />
-              <span className="min-w-0 break-words">{i.itemName}</span>
+              <span className="min-w-0 break-words">{i.itemName}{i.inStock != null && <span className="text-sm text-muted-foreground"> · {i.inStock} in stock</span>}</span>
             </label>
           </li>
         ))}

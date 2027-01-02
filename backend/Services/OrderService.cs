@@ -14,14 +14,16 @@ public record PlaceOrder(OrderLineInput[]? Items, decimal Total, string? Note, s
 
 /// <summary>Food and drink orders, from a game or from someone who is not playing.</summary>
 public class OrderService(
-    Db db, OrderRepository orders, MenuRepository menu, SessionRepository sessions, SettingRepository settings,
+    Db db, OrderRepository orders, MenuRepository menu, StockRepository stock, SessionRepository sessions, SettingRepository settings,
     BillingService billing, AuditRepository audit, Notifier notifier, TimeProvider time)
 {
     public static readonly TimeSpan ShowFor = TimeSpan.FromHours(6);
     private const int MaxLines = 30, MaxQuantity = 50, MaxUnansweredPerPhone = 5, MaxUnansweredPerTable = 15, SystemUser = 1;
 
     /// <summary>The total of what the staff accepted.</summary>
-    public static decimal Agreed(IEnumerable<Order> orders) => orders.Where(o => o.Status is not (OrderStatus.New or OrderStatus.Cancelled)).Sum(o => o.Total);
+    public static decimal Agreed(IEnumerable<Order> orders) => orders.Where(IsAgreed).Sum(o => o.Total);
+
+    public static bool IsAgreed(Order o) => o.Status is not (OrderStatus.New or OrderStatus.Cancelled);
 
     private static object Lines(Order o) => o.Lines.Select(l => new { l.ItemName, l.Quantity, l.UnitPrice, l.Total });
 
@@ -91,14 +93,24 @@ public class OrderService(
         var items = (await menu.Items()).ToDictionary(i => i.ItemId);
         foreach (var id in wanted.Keys)
         {
-            if (!items.TryGetValue(id, out var item)) throw AppException.Conflict("Something you chose is not on the menu any more. Please check your order.");
+            if (!items.TryGetValue(id, out var item) || (by == SystemUser && item.ItemType != ItemType.Food)) throw AppException.Conflict("Something you chose is not on the menu any more. Please check your order.");
             if (!item.IsAvailable) throw AppException.Conflict($"{item.ItemName} is sold out.");
         }
         if (wanted.Sum(w => w.Value * items[w.Key].SellingPrice) != input.Total) throw AppException.Conflict("A price has changed. Please check your order and send it again.");
 
+        // Taken from the stock now and not when it is served, so that two people cannot order the last one.
+        var counted = await stock.Lock(wanted.Keys);
+        foreach (var (id, item) in counted)
+            if (item.InStock < wanted[id])
+                throw AppException.Conflict(item.InStock <= 0 ? $"{item.ItemName} is sold out." : $"Only {item.InStock} of {item.ItemName} left.");
+
         var number = await settings.NextNumber("ORDER");
         var orderId = await orders.Create(number, order, input.Key, by);
-        foreach (var (id, quantity) in wanted) await orders.AddLine(orderId, id, (int)quantity, items[id].SellingPrice, by);
+        foreach (var (id, quantity) in wanted)
+        {
+            var line = await orders.AddLine(orderId, id, (int)quantity, items[id].SellingPrice, by);
+            if (counted.ContainsKey(id)) await stock.Move(id, StockMoveType.Sale, -(int)quantity, null, by, orderItemId: line);
+        }
         if (by != SystemUser) await audit.Write("Orders", orderId, AuditAction.Insert, new { number, input.Total }, by);
     }
 
@@ -123,6 +135,7 @@ public class OrderService(
             var order = await Lock(orderId);
             if (order.InvoiceId is not null) throw AppException.Conflict("This order is already on a bill.");
             await orders.SetStatus(orderId, OrderStatus.Cancelled, reason, me.UserId);
+            await stock.ReturnOrder(orderId, me.UserId);
             await audit.Write("Orders", orderId, AuditAction.Update, new { cancelled = reason, order.Total }, me.UserId);
         });
         await notifier.Changed();
@@ -137,6 +150,7 @@ public class OrderService(
             if (order is null || order.GuestDeviceId != deviceId) throw AppException.NotFound("Order not found.");
             if (order.Status != OrderStatus.New) throw AppException.Conflict("The staff have already answered this order.");
             await orders.SetStatus(orderId, OrderStatus.Cancelled, "Cancelled by the customer");
+            await stock.ReturnOrder(orderId);
         });
         await notifier.Changed();
     }

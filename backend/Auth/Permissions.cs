@@ -14,6 +14,11 @@ public static class Permissions
     public const string MenuManage = "MENU.MANAGE";
     public const string QueueManage = "QUEUE.MANAGE";
     public const string ReservationManage = "RESERVATION.MANAGE";
+    public const string CustomerManage = "CUSTOMER.MANAGE";
+    public const string KycVerify = "KYC.VERIFY";
+    public const string PlanManage = "PLAN.MANAGE";
+    public const string DiscountGive = "DISCOUNT.GIVE";
+    public const string StockManage = "STOCK.MANAGE";
     public const string ReportView = "REPORT.VIEW";
     public const string TableManage = "TABLE.MANAGE";
     public const string SettingsManage = "SETTINGS.MANAGE";

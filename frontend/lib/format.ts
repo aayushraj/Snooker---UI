@@ -1,4 +1,4 @@
-import { byFrame, type RateTerms } from "@/lib/api"
+import { byFrame, type DiscountTerms, type RateTerms } from "@/lib/api"
 
 let currency = "NPR"
 let timeZone: string | undefined
@@ -52,3 +52,13 @@ export const clubDay = (iso: string) => new Date(iso).toLocaleDateString("en-GB"
 /** The club's local time as a date and time field needs it: 2027-01-31T18:30 */
 export const clubLocal = (iso: string) =>
   new Date(iso).toLocaleString("sv-SE", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", timeZone }).replace(" ", "T")
+
+/** "10% off table time" */
+export function discountText(d: DiscountTerms) {
+  if (d.discountValue === 0) return "No discount"
+  const on = { 1: "table time", 2: "table time, food and drinks", 3: "everything" }[d.discountScope]
+  return `${d.discountType === 1 ? `${plainNumber(d.discountValue)}%` : price(d.discountValue)} off ${on}`
+}
+
+/** "3 Jan 2027" in the club */
+export const shortDay = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone })

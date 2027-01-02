@@ -10,6 +10,9 @@ export const atTables = (board: Board | null) =>
     ...(t.session?.stopRequestedAt
       ? [{ key: `s${t.session.sessionId}-${t.session.stopRequestedAt}`, tableId: t.tableId, at: t.session.stopRequestedAt, text: `${t.label} wants to stop` }]
       : []),
+    ...(t.session?.memberClaim
+      ? [{ key: `m${t.session.sessionId}-${t.session.memberClaim}`, tableId: t.tableId, at: t.session.startTime, text: `${t.label}: a customer says they are a member` }]
+      : []),
     ...(t.reservation?.isDue && t.session
       ? [{ key: `v${t.reservation.reservationId}`, tableId: t.tableId, at: t.reservation.startTime, text: `${t.label} is reserved from ${clockTime(t.reservation.startTime)} and still in use` }]
       : []),

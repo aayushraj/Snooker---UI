@@ -6,21 +6,41 @@ using SnookerClubApi.Repositories;
 
 namespace SnookerClubApi.Services;
 
-public record SaveItem(int CategoryId, string? ItemName, string? Description, decimal SellingPrice, bool IsAvailable = true);
+public record SaveItem(int CategoryId, string? ItemName, string? Description, decimal SellingPrice, bool IsAvailable = true, bool IsStockTracked = false, int ReorderLevel = 0);
 
-/// <summary>What the club sells to eat and drink.</summary>
+/// <summary>What the club sells to eat and drink, goods from the shop, and the things it owns.</summary>
 public class MenuService(Db db, MenuRepository menu, SettingRepository settings, AuditRepository audit, Notifier notifier)
 {
-    /// <param name="all">Also categories without items, for the person who fills them.</param>
-    public async Task<object> Menu(bool all)
+    /// <summary>Everything, also empty categories, for the person who fills them.</summary>
+    public async Task<object> All()
     {
-        var items = (await menu.Items()).ToLookup(i => i.CategoryId);
-        return (await menu.Categories()).Where(c => all || items[c.CategoryId].Any())
-            .Select(c => new { c.CategoryId, c.CategoryName, Items = items[c.CategoryId] });
+        var items = (await menu.AllItems()).ToLookup(i => i.CategoryId);
+        return (await menu.Categories()).Select(c => new { c.CategoryId, c.CategoryName, c.ItemType, Items = items[c.CategoryId] });
     }
 
-    public async Task<int> SaveCategory(int? categoryId, string? name, CurrentUser me)
+    public async Task<object> ForStaff() => (await Sellable()).Select(c => new
     {
+        c.Category.CategoryId, c.Category.CategoryName, c.Category.ItemType,
+        Items = c.Items.Select(i => new { i.ItemId, i.CategoryId, i.ItemName, i.Description, i.SellingPrice, IsAvailable = i.CanOrder, i.InStock }),
+    });
+
+    /// <summary>Customers order food themselves; goods are sold at the counter. How many are left is not for them.</summary>
+    public async Task<object> ForPhones() => (await Sellable()).Where(c => c.Category.ItemType == ItemType.Food).Select(c => new
+    {
+        c.Category.CategoryId, c.Category.CategoryName,
+        Items = c.Items.Select(i => new { i.ItemId, i.CategoryId, i.ItemName, i.Description, i.SellingPrice, IsAvailable = i.CanOrder }),
+    });
+
+    private async Task<IEnumerable<(ItemCategory Category, IEnumerable<MenuItem> Items)>> Sellable()
+    {
+        var items = (await menu.Items()).ToLookup(i => i.CategoryId);
+        return (await menu.Categories()).Where(c => items[c.CategoryId].Any()).Select(c => (c, items[c.CategoryId]));
+    }
+
+    /// <param name="itemType">Food, goods or the club's own things. Chosen once: bills and stock depend on it.</param>
+    public async Task<int> SaveCategory(int? categoryId, string? name, int itemType, CurrentUser me)
+    {
+        if (categoryId is null && itemType is < ItemType.Food or > ItemType.Own) throw AppException.Invalid("Choose what the category is for.");
         name = Text.Required(name, "Name", 50);
         var id = await db.InTransaction(async () =>
         {
@@ -29,7 +49,7 @@ public class MenuService(Db db, MenuRepository menu, SettingRepository settings,
                 throw AppException.Conflict($"{name} already exists.");
             if (categoryId is not { } existing)
             {
-                var created = await menu.CreateCategory(name, me.UserId);
+                var created = await menu.CreateCategory(name, itemType, me.UserId);
                 await audit.Write("ItemCategories", created, AuditAction.Insert, new { name }, me.UserId);
                 return created;
             }
@@ -47,7 +67,7 @@ public class MenuService(Db db, MenuRepository menu, SettingRepository settings,
         await db.InTransaction(async () =>
         {
             var category = (await menu.Categories()).Find(c => c.CategoryId == categoryId) ?? throw AppException.NotFound("Category not found.");
-            if ((await menu.Items()).Any(i => i.CategoryId == categoryId)) throw AppException.Conflict("Move or delete its items first.");
+            if ((await menu.AllItems()).Any(i => i.CategoryId == categoryId)) throw AppException.Conflict("Move or delete its items first.");
             await menu.UpdateCategory(categoryId, category.CategoryName, 0, me.UserId);
             await audit.Write("ItemCategories", categoryId, AuditAction.Delete, new { category.CategoryName }, me.UserId);
         });
@@ -57,18 +77,23 @@ public class MenuService(Db db, MenuRepository menu, SettingRepository settings,
     public async Task<int> SaveItem(int? itemId, SaveItem input, CurrentUser me)
     {
         if (input.SellingPrice is < 0 or > 1_000_000 || input.SellingPrice != ChargeCalculator.Money(input.SellingPrice)) throw AppException.Invalid("Enter a valid price.");
+        if (input.ReorderLevel is < 0 or > 100_000) throw AppException.Invalid("Enter a valid number for running low.");
         var item = new MenuItem
         {
             ItemId = itemId ?? 0, CategoryId = input.CategoryId, ItemName = Text.Required(input.ItemName, "Name", 100),
             Description = Text.Optional(input.Description, "Description", 200), SellingPrice = input.SellingPrice, IsAvailable = input.IsAvailable,
+            IsStockTracked = input.IsStockTracked, ReorderLevel = input.IsStockTracked ? input.ReorderLevel : 0,
         };
         await db.InTransaction(async () =>
         {
-            if ((await menu.Categories()).All(c => c.CategoryId != input.CategoryId)) throw AppException.Invalid("Choose a category.");
+            var category = (await menu.Categories()).Find(c => c.CategoryId == input.CategoryId) ?? throw AppException.Invalid("Choose a category.");
+            item.ItemType = category.ItemType;
+            if (item.ItemType == ItemType.Own) (item.SellingPrice, item.IsStockTracked) = (0, true); // owned, counted, never sold
             if (itemId is null) item.ItemId = await menu.CreateItem(await settings.NextNumber("ITEM"), item, me.UserId);
             else
             {
-                _ = await menu.Find(itemId.Value) ?? throw AppException.NotFound("This item is not on the menu any more.");
+                var before = await menu.Find(itemId.Value) ?? throw AppException.NotFound("This item is not on the menu any more.");
+                if (before.ItemType != item.ItemType) throw AppException.Conflict("An item stays food, goods or the club's own. Add a new item instead.");
                 await menu.UpdateItem(item, 1, me.UserId);
             }
             await audit.Write("Items", item.ItemId, itemId is null ? AuditAction.Insert : AuditAction.Update, input, me.UserId);

@@ -42,7 +42,7 @@ public static class StaffEndpoints
             s.HelpDone(id, http.StaffUser())).RequirePermission(Permissions.SessionView);
 
         api.MapGet("/invoices", (bool? open, InvoiceRepository invoices) => invoices.List(open ?? false)).RequirePermission(Permissions.BillingView);
-        api.MapGet("/invoices/{id:int}", (int id, BillingService billing) => billing.Details(id)).RequirePermission(Permissions.BillingView);
+        api.MapGet("/invoices/{id:int}", (int id, BillingService billing) => billing.Details(id, forStaff: true)).RequirePermission(Permissions.BillingView);
         api.MapPost("/invoices/{id:int}/payments", (int id, PayInput input, HttpContext http, BillingService billing) =>
             billing.Pay(id, input.Method, input.Amount, input.Reference, http.StaffUser())).RequirePermission(Permissions.BillingPay);
         api.MapGet("/today", (BillingService billing) => billing.Today()).RequirePermission(Permissions.ReportView);

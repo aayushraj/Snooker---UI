@@ -10,8 +10,7 @@ namespace SnookerClubApi.Services;
 /// <summary>What the staff can do with tables and sessions.</summary>
 public class SessionService(
     Db db, TableRepository tables, SessionRepository sessions, GuestRepository guests, OrderRepository orders, WaitingRepository waiting, ReservationRepository reservations, Availability availability,
-    SettingRepository settings,
-    BillingService billing, AuditRepository audit, Notifier notifier, TimeProvider time)
+    MemberRepository members, SettingRepository settings, BillingService billing, AuditRepository audit, Notifier notifier, TimeProvider time)
 {
     private static readonly TimeSpan LinkCodeLifetime = TimeSpan.FromMinutes(5);
 
@@ -40,6 +39,7 @@ public class SessionService(
         // Close enough to matter to somebody who starts a game now.
         var reserved = (await reservations.Active()).Where(r => r.StartTime < now.AddHours(12)).ToLookup(r => r.TableId);
         var labels = (await tables.List()).ToDictionary(t => t.TableId, t => t.Label);
+        var known = await members.Members(running.Values.Select(s => s.CustomerId), now);
         var food = open.Where(o => o.SessionId is not null && o.InvoiceId is null).ToLookup(o => o.SessionId!.Value);
         return new
         {
@@ -54,6 +54,8 @@ public class SessionService(
             Tables = (await tables.List()).Select(t =>
             {
                 var s = running.GetValueOrDefault(t.TableId);
+                var member = s is null ? null : known.GetValueOrDefault(s.CustomerId);
+                var charge = s is null ? 0 : TotalUntil(s, now);
                 return new
                 {
                     t.TableId, t.TableNumber, t.Label, t.Status, t.RateName, t.TableRateId, t.ChargeBy, t.RatePerFrame, t.RatePerMinute, t.MinimumType, t.MinimumMinutes, t.MinimumAmount,
@@ -61,7 +63,8 @@ public class SessionService(
                     {
                         s.SessionId, s.SessionCode, s.GuestName, s.StartTime, s.StopRequestedAt,
                         s.TableRateId, s.ChargeBy, s.RatePerFrame, s.RatePerMinute, s.MinimumType, s.MinimumMinutes, s.MinimumAmount, s.Frames, Parts = Parts(s),
-                        EstimatedCharge = TotalUntil(s, now), OrdersTotal = OrderService.Agreed(food[s.SessionId]), HasPhone = s.GuestDeviceId is not null,
+                        Member = Discounts.ForScreen(member), s.MemberClaim, EstimatedDiscount = Discounts.Estimate(member, charge, food[s.SessionId]),
+                        EstimatedCharge = charge, OrdersTotal = OrderService.Agreed(food[s.SessionId]), HasPhone = s.GuestDeviceId is not null,
                     },
                     Requests = pending[t.TableId].Select(r => new { r.RequestId, r.GuestName, r.CreatedDate, r.ExpiresAt, r.ReservationId }),
                     Reservation = reserved[t.TableId].Select(r => new
@@ -86,12 +89,14 @@ public class SessionService(
         await guests.ExpireOld(time.Now());
         // The unique index on running sessions is the final guard if two people press Start together.
         var table = await tables.Lock(tableId) ?? throw AppException.NotFound("Table not found.");
+        Customer? member = null;
         if (reservationId is { } booked)
         {
             // It may have been cancelled or changed since the customer said it is theirs.
             if (await reservations.Lock(booked) is not { Status: ReservationStatus.Reserved } r || r.TableId != tableId)
                 throw AppException.Conflict("This reservation was cancelled or changed. Turn the request down or check the reservation.");
             guestName = r.GuestName;
+            if (await members.Find(r.CustomerId, locked: true) is { } known && await members.PlayingAt(known.CustomerId) is null) member = known;
         }
         from ??= deviceId is { } phone ? await waiting.ActiveOfDevice(phone) : null;
         await availability.EnsureFree(table, from?.WaitingId, reservationId);
@@ -100,6 +105,7 @@ public class SessionService(
         var id = await sessions.Start(code, table, time.Now(), block, guestName, deviceId, reservationId, me.UserId);
         // What they ordered while waiting goes on the same bill.
         if (deviceId is { } device) await orders.JoinSession(device, id, time.Now() - OrderService.ShowFor, me.UserId);
+        if (member is not null) await members.SetOnSession(id, member.CustomerId, member.FullName, me.UserId);
         if (from is not null) await waiting.SetStatus(from.WaitingId, WaitingStatus.Played, id, me.UserId);
         if (reservationId is { } reservation) await reservations.SetStatus(reservation, ReservationStatus.Arrived, null, me.UserId);
         await audit.Write("TableSessions", id, AuditAction.Insert, new { code, table = table.Label, guestName, from?.WaitingId, reservationId }, me.UserId);
@@ -200,6 +206,22 @@ public class SessionService(
         });
         await notifier.Changed();
         return invoiceId;
+    }
+
+    /// <param name="customerId">The member who plays, or null: nobody in particular.</param>
+    public async Task SetMember(int sessionId, int? customerId, CurrentUser me)
+    {
+        await db.InTransaction(async () =>
+        {
+            var session = await LockRunning(sessionId);
+            var customer = customerId is { } id ? await members.Find(id, locked: true) ?? throw AppException.NotFound("Customer not found.") : null;
+            if (customer is not null && customerId != session.CustomerId && await members.PlayingAt(customer.CustomerId) is { } other)
+                throw AppException.Conflict($"{customer.FullName} is already playing at {other}.");
+            var had = await members.Find(session.CustomerId) is not null;
+            await members.SetOnSession(sessionId, customerId, customer?.FullName ?? (had ? null : session.GuestName), me.UserId);
+            await audit.Write("TableSessions", sessionId, AuditAction.Update, new { customer = customerId }, me.UserId);
+        });
+        await notifier.Changed();
     }
 
     private static int Frames(TableSession session, int? frames)

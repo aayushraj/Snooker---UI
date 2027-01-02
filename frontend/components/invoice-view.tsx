@@ -31,7 +31,9 @@ export function InvoiceView({ invoice, paper }: { invoice: InvoiceDetails; paper
       </div>
       <div className="space-y-1">
         {invoice.totalAmount !== invoice.subTotal && <Row label="Subtotal" value={money(invoice.subTotal)} />}
-        {invoice.discountTotal > 0 && <Row label="Discount" value={`- ${money(invoice.discountTotal)}`} />}
+        {invoice.discounts.map((d, i) => (
+          <Row key={i} label={d.label} value={`- ${money(d.amount)}`} />
+        ))}
         {invoice.taxAmount > 0 && <Row label={`Tax (${invoice.taxRate}%)`} value={money(invoice.taxAmount)} />}
         {invoice.roundOff !== 0 && <Row label="Round off" value={money(invoice.roundOff)} />}
         <Row label="Total" value={money(invoice.totalAmount)} strong />

@@ -1,10 +1,11 @@
 "use client"
 
 import * as React from "react"
+import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { useStaff } from "@/components/staff/context"
 import { PageHeader } from "@/components/staff/page-header"
-import { api } from "@/lib/api"
+import { api, type CustomerRow, type StockOverview } from "@/lib/api"
 import { dateTime, money } from "@/lib/format"
 
 interface Backup {
@@ -35,10 +36,19 @@ function Stat({ title, value, note }: { title: string; value: React.ReactNode; n
 }
 
 export function DashboardStats() {
-  const { board, can, version } = useStaff()
+  const { board, can, version, go } = useStaff()
   const [today, setToday] = React.useState<Today | null>(null)
   const [backup, setBackup] = React.useState<Backup | null>(null)
   const mayReport = can("REPORT.VIEW")
+  const mayStock = can("STOCK.MANAGE")
+  const mayCheck = can("KYC.VERIFY") && can("CUSTOMER.MANAGE")
+  const [low, setLow] = React.useState<string[]>([])
+  const [toCheck, setToCheck] = React.useState(0)
+
+  React.useEffect(() => {
+    if (mayStock) api<StockOverview>("/stock").then((s) => setLow(s.items.filter((i) => i.isLow && i.itemType !== 3).map((i) => `${i.itemName} (${i.inStock})`))).catch(() => {})
+    if (mayCheck) api<CustomerRow[]>("/customers?toCheck=true").then((c) => setToCheck(c.length)).catch(() => {})
+  }, [mayStock, mayCheck, version])
 
   React.useEffect(() => {
     if (!mayReport) return
@@ -57,6 +67,18 @@ export function DashboardStats() {
         <p role="alert" className="mb-4 rounded-xl bg-wait/15 p-4 text-wait">
           <b>{backup.problem}</b> {backup.lastAt ? `The newest backup is from ${dateTime(backup.lastAt)}.` : "There is no backup yet."}
         </p>
+      )}
+      {toCheck > 0 && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-wait/15 p-4 text-wait">
+          <span>{toCheck === 1 ? "1 customer waits" : `${toCheck} customers wait`} for an identity check.</span>
+          <Button variant="outline" className="h-11" onClick={() => go("members")}>Open members</Button>
+        </div>
+      )}
+      {low.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-wait/15 p-4 text-wait">
+          <span className="min-w-0 break-words"><b>Running low:</b> {low.join(", ")}</span>
+          <Button variant="outline" className="h-11" onClick={() => go("stock")}>Open stock</Button>
+        </div>
       )}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Stat title="Playing" value={board ? playing : "–"} note={`of ${tables.length} tables`} />

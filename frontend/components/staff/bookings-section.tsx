@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Confirm } from "@/components/staff/confirm"
 import { useStaff } from "@/components/staff/context"
+import { FindCustomer } from "@/components/staff/find-customer"
 import { PageHeader } from "@/components/staff/page-header"
 import { selectClass } from "@/components/table-management"
 import { useAction } from "@/hooks/use-action"
@@ -246,6 +247,7 @@ function Reservations() {
                     <p className="break-words">
                       {r.guestName}, <a className="underline" href={`tel:${r.mobile?.replace(/[^\d+]/g, "")}`}>{r.mobile}</a>
                     </p>
+                    {r.member && <p className="text-[15px] text-free">{r.member.planName ?? "Registered"}, {r.member.customerCode}</p>}
                     {r.notes && <p className="break-words text-[15px] text-muted-foreground">{r.notes}</p>}
                     {started && <p className="font-semibold text-wait">Not here yet</p>}
                   </div>
@@ -303,9 +305,11 @@ const lengths = [30, 60, 90, 120, 180, 240]
 const lengthText = (m: number) => (m < 60 ? `${m} minutes` : m === 60 ? "1 hour" : `${m / 60} hours`)
 
 function ReservationDialog({ reservation: r, onClose, onSaved }: SavedProps & { reservation: Partial<Reservation> }) {
-  const { board, now } = useStaff()
+  const { board, now, can } = useStaff()
+  const [finding, setFinding] = React.useState(false)
   const half = 30 * 60_000
   const [form, setForm] = React.useState({
+    customerId: r.member?.customerId ?? null,
     guestName: r.guestName ?? "",
     mobile: r.mobile ?? "",
     notes: r.notes ?? "",
@@ -315,9 +319,19 @@ function ReservationDialog({ reservation: r, onClose, onSaved }: SavedProps & { 
   })
   const id = r.reservationId
   const options = lengths.includes(form.minutes) ? lengths : [...lengths, form.minutes].sort((a, b) => a - b)
+  if (finding)
+    return (
+      <FindCustomer title="Who is the reservation for?" current={form.customerId ? form.guestName : undefined} onClose={() => setFinding(false)}
+        onPick={(c) => setForm(c ? { ...form, customerId: c.customerId, guestName: c.fullName, mobile: c.mobile ?? form.mobile } : { ...form, customerId: null })} />
+    )
   return (
     <Confirm title={id ? "Change reservation" : "New reservation"} action="Save" success="Reservation saved" disabled={!form.tableId} onClose={onClose}
       onConfirm={async () => { await api(`/reservations${id ? `/${id}` : ""}`, id ? "PUT" : "POST", form); await onSaved() }}>
+      {can("CUSTOMER.MANAGE") && (
+        <Button type="button" variant="outline" className="h-11" onClick={() => setFinding(true)}>
+          {form.customerId ? "Registered customer. Change" : "Find a registered customer"}
+        </Button>
+      )}
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-2">
           <Label htmlFor="res-name">Customer name</Label>

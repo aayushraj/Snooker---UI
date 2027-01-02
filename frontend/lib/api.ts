@@ -7,15 +7,16 @@ export class ApiError extends Error {
   }
 }
 
-/** Calls the backend. Throws ApiError with a message that can be shown to the user. */
+/** Calls the backend; a Blob is sent as it is, anything else as JSON. Throws ApiError with a message that can be shown to the user. */
 export async function api<T = void>(path: string, method: "GET" | "POST" | "PUT" | "DELETE" = "GET", body?: unknown): Promise<T> {
+  const file = body instanceof Blob
   let response: Response
   try {
     response = await fetch(`/api${path}`, {
       method,
       credentials: "same-origin",
-      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: body === undefined ? undefined : { "Content-Type": file ? "application/octet-stream" : "application/json" },
+      body: body === undefined ? undefined : file ? body : JSON.stringify(body),
     })
   } catch {
     throw new ApiError(0, "No connection. Check the network and try again.")
@@ -76,6 +77,113 @@ export interface SessionPart {
   endTime: string
 }
 
+/** What a membership plan takes off a bill. */
+export interface DiscountTerms {
+  discountType: number // 1 = percent, 2 = amount
+  discountValue: number
+  discountScope: number // 1 = table time, 2 = and food, 3 = and goods
+}
+
+export interface Member extends DiscountTerms {
+  customerId: number
+  customerCode: string
+  fullName: string
+  planName: string | null
+}
+
+export interface CustomerRow {
+  customerId: number
+  customerCode: string
+  fullName: string
+  mobile: string | null
+  kycStatus: number // 1 = not submitted, 2 = waiting for a check, 3 = approved, 4 = refused
+  planName: string | null
+  endDate: string | null
+  feeUnpaid: boolean
+}
+
+export interface Address {
+  province: string | null
+  district: string | null
+  municipality: string | null
+  wardNo: number | null
+  street: string | null
+}
+
+export interface IdDocument {
+  documentId: number
+  documentType: number
+  documentNumber: string
+  issuedPlace: string | null
+  issuedDate: string | null
+  expiryDate: string | null
+  fileCount: number
+  /** empty for people who may not see them */
+  files: { documentFileId: number; contentType: string }[]
+}
+
+export interface CustomerDetails {
+  customerId: number
+  customerCode: string
+  fullName: string
+  mobile: string | null
+  email: string | null
+  dateOfBirth: string | null
+  gender: number | null
+  occupation: string | null
+  emergencyContactName: string | null
+  emergencyContactMobile: string | null
+  notes: string | null
+  kycStatus: number
+  kycRejectReason: string | null
+  kycVerifiedDate: string | null
+  createdDate: string
+  currentAddress: Address | null
+  permanentAddress: Address | null
+  documents: IdDocument[]
+  /** with the plan that gives a discount right now */
+  member: Member | null
+  memberships: {
+    customerMembershipId: number
+    planId: number
+    planName: string
+    startDate: string
+    endDate: string | null
+    feeCharged: number
+    unpaidInvoiceId: number | null
+    status: number // 1 = active, 2 = over, 3 = ended by staff, 4 = replaced by another
+  }[]
+  games: number
+  bills: { invoiceId: number; invoiceNumber: string; invoiceDate: string; totalAmount: number; discountTotal: number; status: number }[]
+}
+
+export interface Plan extends DiscountTerms {
+  planId: number
+  planName: string
+  membershipGroupId: number // 1 = customers, 2 = employees
+  validityDays: number | null
+  fee: number
+  requiresKyc: boolean
+  members: number
+}
+
+export interface StockItem {
+  itemId: number
+  itemName: string
+  categoryName: string
+  itemType: number
+  inStock: number
+  reorderLevel: number
+  lastCost: number | null
+  isLow: boolean
+}
+
+export interface StockOverview {
+  items: StockItem[]
+  suppliers: string[]
+  purchases: { purchaseOrderId: number; purchaseOrderNumber: string; orderDate: string; supplierName: string; notes: string | null; totalAmount: number; lines: { itemName: string; quantity: number; unitCost: number }[] }[]
+}
+
 export interface MenuItem {
   itemId: number
   categoryId: number
@@ -83,10 +191,17 @@ export interface MenuItem {
   description: string | null
   sellingPrice: number
   isAvailable: boolean
+  /** only in the setup */
+  isStockTracked?: boolean
+  reorderLevel?: number
+  /** only for staff; null = not counted */
+  inStock?: number | null
 }
 
 export interface MenuCategory {
   categoryId: number
+  /** 1 = food and drinks, 2 = goods for sale, 3 = the club's own things; not sent to customers */
+  itemType?: number
   categoryName: string
   items: MenuItem[]
 }
@@ -124,6 +239,10 @@ export interface BoardSession extends RateTerms {
   startTime: string
   stopRequestedAt: string | null
   estimatedCharge: number
+  estimatedDiscount: number
+  member: Member | null
+  /** the number a customer typed to say they are a member */
+  memberClaim: string | null
   hasPhone: boolean
 }
 
@@ -161,6 +280,7 @@ export interface Reservation {
   tableId: number
   tableLabel: string
   guestName: string | null
+  member: Member | null
   mobile: string | null
   notes: string | null
   startTime: string
@@ -196,6 +316,11 @@ export interface InvoiceDetails extends InvoiceSummary {
   taxRate: number
   taxAmount: number
   roundOff: number
+  discounts: { label: string; amount: number }[]
+  isMembershipFee: boolean
+  /** only for staff */
+  member: Member | null
+  extraDiscount: { type: number; value: number; reason: string } | null
   lines: { description: string; quantity: number; unitPrice: number; lineTotal: number; discountAmount: number }[]
   payments: { paymentMethod: number; amount: number; referenceNumber: string | null; paidAt: string }[]
   club: { name: string | null; address: string | null; panVat: string | null }
@@ -213,6 +338,9 @@ export interface GuestSession extends RateTerms {
   ordersTotal: number
   chargeBlockMinutes: number
   estimatedCharge: number | null
+  estimatedDiscount: number
+  member: Omit<Member, "customerId" | "customerCode"> | null
+  claimedMember: boolean
   tableLabel: string | null
   reservedFrom: string | null
 }

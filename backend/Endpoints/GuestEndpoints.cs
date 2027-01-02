@@ -11,6 +11,7 @@ public static class GuestEndpoints
     public record PlayInput(string? Name, bool MyReservation);
     public record JoinInput(string? Name, bool AnyTable);
     public record ConnectInput(string? Code);
+    public record MemberInput(string? Number);
     public record HelpInput(bool AtMyGame);
 
     public static void MapGuest(this IEndpointRouteBuilder api)
@@ -29,13 +30,14 @@ public static class GuestEndpoints
         group.MapPost("/waiting/leave", async (HttpContext http, GuestService guests, WaitingService queue) => await queue.Leave(await KnownDevice(http, guests)));
 
         group.MapPost("/cancel-request", async (HttpContext http, GuestService guests) => await guests.CancelRequest(await KnownDevice(http, guests)));
+        group.MapPost("/member", async (MemberInput input, HttpContext http, GuestService guests) => await guests.ClaimMember(await KnownDevice(http, guests), input.Number));
         group.MapPost("/request-stop", async (HttpContext http, GuestService guests) => await guests.RequestStop(await KnownDevice(http, guests)));
         group.MapPost("/help", async (string code, HelpInput? input, HttpContext http, GuestService guests) =>
             await guests.AskForHelp(code, await guests.Device(http.Request.Cookies[Cookie]), input?.AtMyGame ?? false));
         group.MapGet("/menu", async (string code, GuestService guests, MenuService menu) =>
         {
             await guests.Table(code); // only for people with a code
-            return await menu.Menu(all: false);
+            return await menu.ForPhones();
         });
         group.MapPost("/orders", async (string code, PlaceOrder input, HttpContext http, GuestService guests, OrderService orders) =>
             await orders.FromPhone((await guests.Table(code)).TableId, await DeviceOrNew(http, guests), input));

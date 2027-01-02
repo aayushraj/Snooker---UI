@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { ArrowRightLeft, Ban, CalendarClock, Check, CircleHelp, Clock3, Hourglass, Minus, MoreVertical, Play, Plus, Smartphone, Square, StopCircle } from "lucide-react"
+import { ArrowRightLeft, Ban, CalendarClock, Check, CircleHelp, Clock3, Contact, Hourglass, Minus, MoreVertical, Play, Plus, Smartphone, Square, StopCircle } from "lucide-react"
 import { toast } from "sonner"
 import { FlatTable } from "@/components/flat-table"
 import { Button } from "@/components/ui/button"
@@ -13,13 +13,14 @@ import { AddOrder } from "@/components/staff/add-order"
 import { GiveTable } from "@/components/staff/bookings-section"
 import { Confirm } from "@/components/staff/confirm"
 import { useStaff } from "@/components/staff/context"
+import { FindCustomer } from "@/components/staff/find-customer"
 import { PageHeader } from "@/components/staff/page-header"
 import { useAction } from "@/hooks/use-action"
 import { type Board, type BoardSession, type BoardTable, byFrame, post } from "@/lib/api"
 import { atTables, freeTables, heldFor, nextInLine, waiting } from "@/lib/board"
-import { clockTime, countdown, duration, framesText, minimumText, money, partText, rateText } from "@/lib/format"
+import { clockTime, countdown, discountText, duration, framesText, minimumText, money, partText, rateText } from "@/lib/format"
 
-type Action = "start" | "approve" | "reject" | "stop" | "cancel" | "transfer" | "phone" | "order" | "give"
+type Action = "start" | "approve" | "reject" | "stop" | "cancel" | "transfer" | "phone" | "order" | "give" | "member"
 interface Open {
   action: Action
   table: BoardTable
@@ -168,7 +169,7 @@ function Tile({ table: t, selected, faded, onSelect }: { table: BoardTable; sele
   const state = states[key]
   const extra = t.requests.length > 1 ? ` and ${t.requests.length - 1} more` : ""
   const note =
-    key === "playing" ? `About ${money(s!.estimatedCharge + s!.ordersTotal)}`
+    key === "playing" ? `About ${money(s!.estimatedCharge + s!.ordersTotal - s!.estimatedDiscount)}`
     : key === "stopping" ? `Asked at ${clockTime(s!.stopRequestedAt!)}`
     : key === "asked" ? `${t.requests[0].guestName || "Walk-in customer"}${extra}, asked at ${clockTime(t.requests[0].createdDate)}`
     : key === "closed" ? closedText(t)
@@ -260,19 +261,36 @@ function Details({ table: t, onOpen }: { table: BoardTable; onOpen: (action: Act
         {s && (
           <>
             <Fact label="Customer" value={name(s)} />
+            {s.member && <Fact label="Member" value={s.member.planName ? `${s.member.planName}, ${discountText(s.member)}` : "Registered, no plan"} />}
             <Fact label="Started" value={clockTime(s.startTime)} />
             {s.stopRequestedAt && <Fact label="Asked to stop" value={clockTime(s.stopRequestedAt)} />}
             {s.parts.map((p) => (
               <Fact key={p.sessionPartId} label={p.tableLabel} value={partText(p)} />
             ))}
-            {(s.ordersTotal > 0 || s.parts.length > 0) && <Fact label={s.parts.length ? "All tables" : "Table"} value={money(s.estimatedCharge)} />}
-            {s.ordersTotal > 0 && <Fact label="Food and drinks" value={money(s.ordersTotal)} />}
-            <Fact label="Estimate" value={money(s.estimatedCharge + s.ordersTotal)} />
+            {(s.ordersTotal > 0 || s.parts.length > 0 || s.estimatedDiscount > 0) && <Fact label={s.parts.length ? "All tables" : "Table"} value={money(s.estimatedCharge)} />}
+            {s.ordersTotal > 0 && <Fact label="Orders" value={money(s.ordersTotal)} />}
+            {s.estimatedDiscount > 0 && <Fact label="Discount" value={`- ${money(s.estimatedDiscount)}`} />}
+            <Fact label="Estimate" value={money(s.estimatedCharge + s.ordersTotal - s.estimatedDiscount)} />
           </>
         )}
         <Fact label="Rate" value={rateText(s ?? t)} />
       </dl>
       {!s && <p className="text-muted-foreground">{minimumText(t)}</p>}
+      {s?.memberClaim && (
+        <div className="space-y-3 rounded-xl bg-wait/12 p-3">
+          <p className="break-words"><b>Says they are a member:</b> {s.memberClaim}. Ask for their name or card before you add them.</p>
+          {can("CUSTOMER.MANAGE") && (
+            <div className="grid grid-cols-2 gap-2">
+              <Button variant="outline" className="h-11" disabled={busy} onClick={save(`/sessions/${s.sessionId}/member`, { customerId: null })}>
+                Not a member
+              </Button>
+              <Button className="h-11" onClick={() => onOpen("member")}>
+                Check
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
       {t.reservation && (
         <div className={`space-y-3 rounded-xl p-3 ${t.reservation.isDue || t.reservation.isLate ? "bg-[#b9a2ff]/15" : "bg-white/8"}`}>
           <p className="break-words">
@@ -337,7 +355,7 @@ function Details({ table: t, onOpen }: { table: BoardTable; onOpen: (action: Act
         </div>
       )}
       {s && can("ORDER.MANAGE") && (
-        <section aria-label="Food and drinks" className="space-y-2">
+        <section aria-label="Orders" className="space-y-2">
           {orders.map((o) => (
             <div key={o.orderId} className={`flex items-center justify-between gap-3 rounded-xl p-3 ${o.status === 1 ? "bg-wait/12" : "bg-white/8"}`}>
               <div className="min-w-0 text-[15px]">
@@ -352,7 +370,7 @@ function Details({ table: t, onOpen }: { table: BoardTable; onOpen: (action: Act
             </div>
           ))}
           <Button variant="outline" className="h-11 w-full" onClick={() => onOpen("order")}>
-            <Plus className="size-4" /> Add food or drinks
+            <Plus className="size-4" /> Add an order
           </Button>
         </section>
       )}
@@ -370,6 +388,11 @@ function Details({ table: t, onOpen }: { table: BoardTable; onOpen: (action: Act
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              {can("CUSTOMER.MANAGE") && (
+                <DropdownMenuItem className="h-11" onSelect={() => onOpen("member")}>
+                  <Contact /> {s.member ? "Change the member" : "Add a member"}
+                </DropdownMenuItem>
+              )}
               {can("SESSION.TRANSFER") && (
                 <DropdownMenuItem className="h-11" onSelect={() => onOpen("transfer")}>
                   <ArrowRightLeft /> Move to another table
@@ -550,6 +573,11 @@ function ActionDialog({ open, onClose }: { open: Open; onClose: () => void }) {
           </Confirm>
       )
     }
+    case "member":
+      return s && (
+        <FindCustomer title={`Who is playing at ${t.label}?`} description="Only add somebody you know or have checked. Their plan's discount goes on the bill." search={s.memberClaim ?? ""} current={s.member?.fullName} onClose={onClose}
+          onPick={async (c) => act(`/sessions/${s.sessionId}/member`, { customerId: c?.customerId ?? null })()} />
+      )
     case "order":
       return s && <AddOrder sessionId={s.sessionId} onClose={onClose} />
     case "give": {

@@ -7,20 +7,24 @@ using SnookerClubApi.Repositories;
 
 namespace SnookerClubApi.Services;
 
+/// <param name="CustomerId">The registered customer it is for. Without one it is for a name and a phone number.</param>
 /// <param name="Start">Local time in the club, such as 2027-01-31T18:30.</param>
-public record SaveReservation(int TableId, string? Start, int Minutes, string? GuestName, string? Mobile, string? Notes);
+public record SaveReservation(int TableId, string? Start, int Minutes, string? GuestName, string? Mobile, string? Notes, int? CustomerId = null);
 
 /// <summary>Tables reserved by phone. The staff write them down and start the game when the customer arrives.</summary>
 public class ReservationService(
-    Db db, ReservationRepository reservations, GuestRepository guests, TableRepository tables, SettingRepository settings,
+    Db db, ReservationRepository reservations, GuestRepository guests, TableRepository tables, MemberRepository members, SettingRepository settings,
     AuditRepository audit, Notifier notifier, TimeProvider time)
 {
     public async Task<object> List()
     {
         await guests.ExpireOld(time.Now());
         var labels = (await tables.List()).ToDictionary(t => t.TableId, t => t.Label);
-        return (await reservations.ActiveAndRecent(time.Now().AddDays(-1))).Select(r => new
+        var list = await reservations.ActiveAndRecent(time.Now().AddDays(-1));
+        var known = await members.Members(list.Select(r => r.CustomerId), time.Now());
+        return list.Select(r => new
         {
+            Member = Discounts.ForScreen(known.GetValueOrDefault(r.CustomerId)),
             r.ReservationId, r.ReservationCode, r.TableId, TableLabel = labels.GetValueOrDefault(r.TableId, "A removed table"),
             r.GuestName, Mobile = r.CallerMobile, r.Notes, r.StartTime, r.EndTime, r.Status, r.CancelReason,
         });
@@ -54,14 +58,15 @@ public class ReservationService(
                 string Clock(DateTime utc) => TimeZoneInfo.ConvertTimeFromUtc(utc, zone).ToString("HH:mm", CultureInfo.InvariantCulture);
                 throw AppException.Conflict($"{table.Label} is already reserved for {other.GuestName} from {Clock(other.StartTime)} to {Clock(other.EndTime)}.");
             }
+            if (input.CustomerId is { } customer && await members.Find(customer) is null) throw AppException.NotFound("Customer not found.");
             if (before is null)
             {
                 r.ReservationCode = await settings.NextNumber("RESERVATION");
-                r.ReservationId = await reservations.Create(r, me.UserId);
+                r.ReservationId = await reservations.Create(r, input.CustomerId, me.UserId);
             }
-            else await reservations.Update(r, me.UserId);
+            else await reservations.Update(r, input.CustomerId, me.UserId);
             await audit.Write("TableReservations", r.ReservationId, before is null ? AuditAction.Insert : AuditAction.Update,
-                new { table = table.Label, r.StartTime, r.EndTime, r.GuestName }, me.UserId);
+                new { table = table.Label, r.StartTime, r.EndTime, r.GuestName, input.CustomerId }, me.UserId);
         });
         await notifier.Changed();
         return r.ReservationId;

@@ -19,7 +19,7 @@ export function chosen(menu: MenuCategory[], cart: Cart) {
   return { lines, total, count: lines.reduce((n, l) => n + l.quantity, 0) }
 }
 
-export function Quantity({ name, value, onChange }: { name: string; value: number; onChange: (value: number) => void }) {
+export function Quantity({ name, value, most, onChange }: { name: string; value: number; most?: number | null; onChange: (value: number) => void }) {
   if (value === 0)
     return (
       <Button type="button" variant="outline" className="h-11 px-5" aria-label={`Add ${name}`} onClick={() => onChange(1)}>
@@ -34,7 +34,7 @@ export function Quantity({ name, value, onChange }: { name: string; value: numbe
       <span aria-live="polite" className="w-8 text-center text-lg font-semibold tabular-nums">
         {value}
       </span>
-      <Button type="button" variant="outline" className="size-11" aria-label={`One more ${name}`} disabled={value >= max} onClick={() => onChange(value + 1)}>
+      <Button type="button" variant="outline" className="size-11" aria-label={`One more ${name}`} disabled={value >= Math.min(max, most ?? max)} onClick={() => onChange(value + 1)}>
         <Plus className="size-4" />
       </Button>
     </div>
@@ -75,10 +75,10 @@ export function MenuPicker({ menu, cart, onChange }: { menu: MenuCategory[]; car
                 <div className={`min-w-0 ${i.isAvailable ? "" : "text-muted-foreground"}`}>
                   <p className="break-words font-medium">{i.itemName}</p>
                   {i.description && <p className="break-words text-sm text-muted-foreground">{i.description}</p>}
-                  <p className="tabular-nums">{money(i.sellingPrice)}</p>
+                  <p className="tabular-nums">{money(i.sellingPrice)}{i.isAvailable && i.inStock != null && <span className="text-sm text-muted-foreground"> · {i.inStock} left</span>}</p>
                 </div>
                 {i.isAvailable ? (
-                  <Quantity name={i.itemName} value={cart[i.itemId] ?? 0} onChange={(n) => onChange({ ...cart, [i.itemId]: n })} />
+                  <Quantity name={i.itemName} value={cart[i.itemId] ?? 0} most={i.inStock} onChange={(n) => onChange({ ...cart, [i.itemId]: n })} />
                 ) : (
                   <span className="shrink-0 text-sm text-muted-foreground">Sold out</span>
                 )}

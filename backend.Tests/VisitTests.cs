@@ -354,7 +354,9 @@ public class SettingsTests(Club club) : IClassFixture<Club>
         foreach (var (key, value) in new[] { ("TAX_RATE", "101"), ("TAX_RATE", "abc"), ("CHARGE_BLOCK_MINUTES", "0"), ("PUBLIC_URL", "ftp://x"), ("NOPE", "1") })
             await Http.Refused(HttpStatusCode.BadRequest, () => club.Admin.Put("/api/settings", new Dictionary<string, string> { [key] = value }));
 
-        await club.Admin.Put("/api/settings", new Dictionary<string, string> { ["TAX_RATE"] = "13", ["CHARGE_BLOCK_MINUTES"] = "15" });
+        // A time zone where it is about noon, so that a game from 50 minutes ago is never yesterday's.
+        var zone = (DateTime.UtcNow.Hour - 12) switch { 0 => "Etc/GMT", var behind => $"Etc/GMT{behind:+0;-0}" };
+        await club.Admin.Put("/api/settings", new Dictionary<string, string> { ["TAX_RATE"] = "13", ["CHARGE_BLOCK_MINUTES"] = "15", ["TIME_ZONE"] = zone });
         var (table, _) = await club.NewTable();
         var session = (await club.Admin.Post($"/api/tables/{table}/start", new { })).Int("sessionId");
         await club.PretendStarted(session, 50);

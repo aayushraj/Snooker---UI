@@ -68,15 +68,15 @@ public class ReservationRepository(Db db)
     public Task<Reservation?> Lock(int reservationId) =>
         db.First<Reservation>("SELECT * FROM TableReservations WITH (UPDLOCK) WHERE ReservationId = @reservationId AND Status <> 0", new { reservationId });
 
-    public Task<int> Create(Reservation r, int by) => db.Insert("""
+    public Task<int> Create(Reservation r, int? customerId, int by) => db.Insert("""
         INSERT INTO TableReservations (ReservationCode, CustomerId, TableId, StartTime, EndTime, CallerMobile, GuestName, Notes, CreatedBy, ModifiedBy)
-        SELECT @ReservationCode, CustomerId, @TableId, @StartTime, @EndTime, @CallerMobile, @GuestName, @Notes, @by, @by FROM Customers WHERE IsAnonymous = 1
-        """, new { r.ReservationCode, r.TableId, r.StartTime, r.EndTime, r.CallerMobile, r.GuestName, r.Notes, by });
+        SELECT @ReservationCode, ISNULL(@customerId, CustomerId), @TableId, @StartTime, @EndTime, @CallerMobile, @GuestName, @Notes, @by, @by FROM Customers WHERE IsAnonymous = 1
+        """, new { r.ReservationCode, customerId, r.TableId, r.StartTime, r.EndTime, r.CallerMobile, r.GuestName, r.Notes, by });
 
-    public Task Update(Reservation r, int by) => db.Execute("""
-        UPDATE TableReservations SET TableId = @TableId, StartTime = @StartTime, EndTime = @EndTime, CallerMobile = @CallerMobile, GuestName = @GuestName,
+    public Task Update(Reservation r, int? customerId, int by) => db.Execute("""
+        UPDATE TableReservations SET CustomerId = ISNULL(@customerId, (SELECT CustomerId FROM Customers WHERE IsAnonymous = 1)), TableId = @TableId, StartTime = @StartTime, EndTime = @EndTime, CallerMobile = @CallerMobile, GuestName = @GuestName,
             Notes = @Notes, ModifiedBy = @by, ModifiedDate = SYSUTCDATETIME() WHERE ReservationId = @ReservationId
-        """, new { r.ReservationId, r.TableId, r.StartTime, r.EndTime, r.CallerMobile, r.GuestName, r.Notes, by });
+        """, new { r.ReservationId, customerId, r.TableId, r.StartTime, r.EndTime, r.CallerMobile, r.GuestName, r.Notes, by });
 
     public Task SetStatus(int reservationId, int status, string? cancelReason, int by) => db.Execute("""
         UPDATE TableReservations SET Status = @status, CancelReason = @cancelReason, ModifiedBy = @by, ModifiedDate = SYSUTCDATETIME()

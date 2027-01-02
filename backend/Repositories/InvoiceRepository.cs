@@ -12,17 +12,32 @@ public class DaySummary
     public decimal UnpaidAmount { get; set; }
 }
 
-/// <summary>One line of a new bill: table time or food and drink.</summary>
-public record BillLine(int Type, string Description, int Quantity, decimal UnitPrice, int? SessionId = null, int? OrderItemId = null)
+/// <summary>One line of a new bill.</summary>
+public record BillLine(int Type, string Description, int Quantity, decimal UnitPrice, int? SessionId = null, int? OrderItemId = null, int? MembershipId = null)
 {
-    public const int Table = 1, FoodAndDrink = 2;
+    public const int Table = 1, FoodAndDrink = 2, Goods = 3, MembershipFee = 4;
     public decimal Total => Quantity * UnitPrice;
+}
+
+public class LineToDiscount
+{
+    public int InvoiceLineId { get; set; }
+    public int LineType { get; set; }
+    public decimal LineTotal { get; set; }
+}
+
+public class DiscountTotal
+{
+    public const int Plan = 1, Manual = 4;
+    public int SourceType { get; set; }
+    public string? Label { get; set; }
+    public decimal Amount { get; set; }
 }
 
 public class InvoiceRepository(Db db)
 {
     private const string Select = """
-        SELECT i.*, ISNULL(p.Paid, 0) AS PaidAmount, COALESCE(s.GuestName, o.GuestName, c.FullName) AS CustomerName,
+        SELECT i.*, ISNULL(p.Paid, 0) AS PaidAmount, CASE WHEN c.IsAnonymous = 0 THEN c.FullName ELSE COALESCE(s.GuestName, o.GuestName, c.FullName) END AS CustomerName,
                ISNULL(NULLIF(t.TableName, ''), 'Table ' + t.TableNumber) AS TableLabel
         FROM Invoices i
         JOIN Customers c ON c.CustomerId = i.CustomerId
@@ -56,15 +71,54 @@ public class InvoiceRepository(Db db)
         WHERE InvoiceId = @invoiceId AND Status = 1 ORDER BY PaymentId
         """, new { invoiceId });
 
-    public Task<int> Create(string number, int customerId, DateTime date, decimal subTotal, decimal taxRate, decimal tax, int by) => db.Insert("""
-        INSERT INTO Invoices (InvoiceNumber, CustomerId, InvoiceDate, SubTotal, TaxRate, TaxAmount, CreatedBy, ModifiedBy)
-        VALUES (@number, @customerId, @date, @subTotal, @taxRate, @tax, @by, @by)
-        """, new { number, customerId, date, subTotal, taxRate, tax, by });
+    /// <remarks>The tax and the discounts are worked out afterwards, from the lines.</remarks>
+    public Task<int> Create(string number, int customerId, DateTime date, decimal subTotal, decimal taxRate, int by) => db.Insert("""
+        INSERT INTO Invoices (InvoiceNumber, CustomerId, InvoiceDate, SubTotal, TaxRate, CreatedBy, ModifiedBy)
+        VALUES (@number, @customerId, @date, @subTotal, @taxRate, @by, @by)
+        """, new { number, customerId, date, subTotal, taxRate, by });
+
+    public Task<List<LineToDiscount>> LinesToDiscount(int invoiceId) => db.Query<LineToDiscount>("""
+        SELECT InvoiceLineId, CAST(LineType AS INT) AS LineType, LineTotal FROM InvoiceLines WHERE InvoiceId = @invoiceId AND Status <> 0 ORDER BY InvoiceLineId
+        """, new { invoiceId });
+
+    public Task ClearDiscounts(int invoiceId, int by) => db.Execute("""
+        UPDATE d SET Status = 0, ModifiedBy = @by, ModifiedDate = SYSUTCDATETIME() FROM InvoiceDiscounts d JOIN InvoiceLines l ON l.InvoiceLineId = d.InvoiceLineId
+        WHERE l.InvoiceId = @invoiceId AND d.Status <> 0
+        """, new { invoiceId, by });
+
+    public Task AddDiscount(int lineId, int source, int? planId, decimal amount, string label, int by) => db.Execute("""
+        INSERT INTO InvoiceDiscounts (InvoiceLineId, SourceType, PlanId, Amount, Reason, CreatedBy, ModifiedBy) VALUES (@lineId, @source, @planId, @amount, @label, @by, @by)
+        """, new { lineId, source, planId, amount, label, by });
+
+    public Task<List<DiscountTotal>> Discounts(int invoiceId) => db.Query<DiscountTotal>("""
+        SELECT CAST(d.SourceType AS INT) AS SourceType, d.Reason AS Label, SUM(d.Amount) AS Amount FROM InvoiceDiscounts d JOIN InvoiceLines l ON l.InvoiceLineId = d.InvoiceLineId
+        WHERE l.InvoiceId = @invoiceId AND d.Status <> 0 GROUP BY d.SourceType, d.Reason ORDER BY d.SourceType
+        """, new { invoiceId });
+
+    public Task SetLineDiscount(int lineId, decimal amount) => db.Execute("UPDATE InvoiceLines SET DiscountAmount = @amount WHERE InvoiceLineId = @lineId", new { lineId, amount });
+
+    public Task SetTotals(int invoiceId, decimal discount, decimal tax, int by) => db.Execute("""
+        UPDATE Invoices SET DiscountTotal = @discount, TaxAmount = @tax, ModifiedBy = @by, ModifiedDate = SYSUTCDATETIME() WHERE InvoiceId = @invoiceId
+        """, new { invoiceId, discount, tax, by });
+
+    public Task SetManualDiscount(int invoiceId, int? type, decimal? value, string? reason) => db.Execute("""
+        UPDATE Invoices SET ManualDiscountType = @type, ManualDiscountValue = @value, ManualDiscountReason = @reason WHERE InvoiceId = @invoiceId
+        """, new { invoiceId, type, value, reason });
+
+    public Task SetCustomer(int invoiceId, int? customerId) => db.Execute("""
+        UPDATE Invoices SET CustomerId = ISNULL(@customerId, (SELECT CustomerId FROM Customers WHERE IsAnonymous = 1)) WHERE InvoiceId = @invoiceId;
+        UPDATE s SET CustomerId = i.CustomerId FROM TableSessions s JOIN InvoiceLines l ON l.SessionId = s.SessionId JOIN Invoices i ON i.InvoiceId = l.InvoiceId WHERE i.InvoiceId = @invoiceId;
+        UPDATE o SET CustomerId = i.CustomerId FROM Orders o JOIN Invoices i ON i.InvoiceId = o.InvoiceId WHERE i.InvoiceId = @invoiceId;
+        """, new { invoiceId, customerId });
+
+    public Task Cancel(int invoiceId, string reason, int by) => db.Execute("""
+        UPDATE Invoices SET Status = 4, CancelReason = @reason, ModifiedBy = @by, ModifiedDate = SYSUTCDATETIME() WHERE InvoiceId = @invoiceId
+        """, new { invoiceId, reason, by });
 
     public Task AddLine(int invoiceId, BillLine line, int by) => db.Execute("""
-        INSERT INTO InvoiceLines (InvoiceId, LineType, SessionId, OrderItemId, Description, Quantity, UnitPrice, LineTotal, CreatedBy, ModifiedBy)
-        VALUES (@invoiceId, @Type, @SessionId, @OrderItemId, @Description, @Quantity, @UnitPrice, @Total, @by, @by)
-        """, new { invoiceId, line.Type, line.SessionId, line.OrderItemId, line.Description, line.Quantity, line.UnitPrice, line.Total, by });
+        INSERT INTO InvoiceLines (InvoiceId, LineType, SessionId, OrderItemId, CustomerMembershipId, Description, Quantity, UnitPrice, LineTotal, CreatedBy, ModifiedBy)
+        VALUES (@invoiceId, @Type, @SessionId, @OrderItemId, @MembershipId, @Description, @Quantity, @UnitPrice, @Total, @by, @by)
+        """, new { invoiceId, line.Type, line.SessionId, line.OrderItemId, line.MembershipId, line.Description, line.Quantity, line.UnitPrice, line.Total, by });
 
     public Task<int> AddPayment(int invoiceId, int method, decimal amount, string? reference, DateTime paidAt, int by) => db.Insert("""
         INSERT INTO Payments (InvoiceId, PaymentMethod, Amount, ReferenceNumber, PaidAt, CreatedBy, ModifiedBy)
