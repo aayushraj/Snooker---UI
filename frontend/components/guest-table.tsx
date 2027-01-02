@@ -1,17 +1,19 @@
 "use client"
 
 import * as React from "react"
-import { CircleHelp, WifiOff } from "lucide-react"
+import { CircleHelp, UtensilsCrossed, WifiOff } from "lucide-react"
 import { Arena } from "@/components/arena"
 import { FlatTable } from "@/components/flat-table"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { ChargeChoice } from "@/components/charge-choice"
+import { GuestMenu, GuestOrders } from "@/components/guest-food"
 import { InvoiceView } from "@/components/invoice-view"
 import { useAction } from "@/hooks/use-action"
 import { useLive, useServerClock } from "@/hooks/use-live"
-import { api, ApiError, type GuestSession, type GuestView, post } from "@/lib/api"
-import { clockTime, duration, minimumText, money, rateText, setFormats } from "@/lib/format"
+import { api, ApiError, byFrame, byMinute, customerChooses, type GuestSession, type GuestView, post } from "@/lib/api"
+import { clockTime, duration, framesText, minimumText, money, partText, rateText, setFormats } from "@/lib/format"
 
 export function GuestTable() {
   const [code, setCode] = React.useState<string | null>()
@@ -35,6 +37,8 @@ function Visit({ code }: { code: string }) {
   const [view, setView] = React.useState<GuestView | null>(null)
   const [error, setError] = React.useState<ApiError | null>(null)
   const [dismissed, setDismissed] = React.useState("")
+  const [menuOpen, setMenuOpen] = React.useState(false)
+  const [name, setName] = React.useState("")
   const { busy, run } = useAction()
   const path = `/guest/${encodeURIComponent(code)}`
 
@@ -124,7 +128,7 @@ function Visit({ code }: { code: string }) {
             {notice.text && <p>{notice.text}</p>}
           </div>
         )}
-        <Landing view={view} busy={busy} onPlay={(name) => send("request", { name })} onConnect={(c) => send("connect", { code: c }, "Phone connected")} />
+        <Landing view={view} busy={busy} name={name} onName={setName} onPlay={(chargeBy) => send("request", { name, chargeBy })} onConnect={(c) => send("connect", { code: c }, "Phone connected")} />
       </>
     )
   }
@@ -151,23 +155,32 @@ function Visit({ code }: { code: string }) {
       </div>
       <section className="glass relative -mt-12 flex flex-col gap-4 rounded-t-[28px] border-b-0 px-5 pb-4 pt-5">
         {content}
+        {view.orders.length > 0 && <GuestOrders orders={view.orders} playing={playing || !!showBill} busy={busy} onCancel={(id) => void send(`orders/${id}/cancel`, {}, "Order cancelled")} />}
+        {view.hasMenu && (
+          <Button variant="outline" className={big} onClick={() => setMenuOpen(true)}>
+            <UtensilsCrossed className="size-5" /> Food and drinks
+          </Button>
+        )}
         <Button variant="ghost" size="lg" className="-mt-2 text-base" disabled={busy} onClick={() => void send("help", { atMyGame: playing || !!showBill }, "The staff have been told")}>
           <CircleHelp className="size-5" /> Ask the staff for help
         </Button>
       </section>
+      {menuOpen && <GuestMenu path={path} version={view.serverTime} needsName={!playing} name={name} onName={setName} onClose={() => setMenuOpen(false)} onSent={load} />}
     </main>
   )
 }
 
 const big = "h-[54px] w-full rounded-2xl text-lg font-semibold"
 
-function Landing({ view, busy, onPlay, onConnect }: {
+function Landing({ view, busy, name, onName, onPlay, onConnect }: {
   view: GuestView
   busy: boolean
-  onPlay: (name: string) => void
+  name: string
+  onName: (name: string) => void
+  onPlay: (chargeBy: number | null) => void
   onConnect: (code: string) => void
 }) {
-  const [name, setName] = React.useState("")
+  const [chargeBy, setChargeBy] = React.useState(byMinute)
   const [linkCode, setLinkCode] = React.useState("")
   const [hasCode, setHasCode] = React.useState(false)
   const { table } = view
@@ -191,13 +204,14 @@ function Landing({ view, busy, onPlay, onConnect }: {
           className="space-y-3"
           onSubmit={(e) => {
             e.preventDefault()
-            onPlay(name)
+            onPlay(table.chargeBy === customerChooses ? chargeBy : null)
           }}
         >
           <div className="space-y-2">
             <Label htmlFor="name">Your name (optional)</Label>
-            <Input id="name" className="h-12 bg-background/60 text-base md:text-base" maxLength={100} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} />
+            <Input id="name" className="h-12 bg-background/60 text-base md:text-base" maxLength={100} autoComplete="name" value={name} onChange={(e) => onName(e.target.value)} />
           </div>
+          {table.chargeBy === customerChooses && <ChargeChoice rate={table} value={chargeBy} onChange={setChargeBy} />}
           <Button type="submit" className={big} disabled={busy}>
             <span className="truncate">Play on {table.label}</span>
           </Button>
@@ -235,6 +249,7 @@ function Playing({ session: s, now, busy, onStop }: { session: GuestSession; now
   const stopped = s.stopRequestedAt
   return (
     <>
+      <RateChange session={s} />
       <div>
         <div className="flex flex-wrap items-end justify-between gap-x-3">
           <div>
@@ -245,12 +260,22 @@ function Playing({ session: s, now, busy, onStop }: { session: GuestSession; now
           </div>
           <div className="text-right">
             <p className="text-muted-foreground">Estimate so far</p>
-            <p className="font-display text-3xl font-semibold leading-tight tabular-nums">{money(s.estimatedCharge ?? 0)}</p>
+            <p className="font-display text-3xl font-semibold leading-tight tabular-nums">{money((s.estimatedCharge ?? 0) + s.ordersTotal)}</p>
           </div>
         </div>
+        {s.chargeBy === byFrame && <p className="mt-2 font-semibold">{framesText(s.frames)} counted by the staff</p>}
+        {(s.parts.length > 0 || s.ordersTotal > 0) && (
+          <ul className="mt-2 text-sm">
+            {s.parts.map((p) => (
+              <li key={p.sessionPartId}>{p.tableLabel}: {partText(p)}</li>
+            ))}
+            <li>{s.tableLabel}: {money((s.estimatedCharge ?? 0) - s.parts.reduce((sum, p) => sum + p.amount, 0))}</li>
+            {s.ordersTotal > 0 && <li>Food and drinks: {money(s.ordersTotal)}</li>}
+          </ul>
+        )}
         <p className="mt-2 text-sm text-muted-foreground">
           Started at {clockTime(s.startTime)}. {rateText(s)}. {minimumText(s)}.
-          {s.chargeBlockMinutes > 1 && ` Time is charged in blocks of ${s.chargeBlockMinutes} minutes.`}
+          {s.chargeBy === byMinute && s.chargeBlockMinutes > 1 && ` Time is charged in blocks of ${s.chargeBlockMinutes} minutes.`}
         </p>
       </div>
       {stopped ? (
@@ -279,5 +304,27 @@ function Playing({ session: s, now, busy, onStop }: { session: GuestSession; now
         </Button>
       )}
     </>
+  )
+}
+
+/** Tells the customer that the move to this table changed the price, until they say they have seen it. */
+function RateChange({ session: s }: { session: GuestSession }) {
+  const last = s.parts.at(-1)
+  const [seen, setSeen] = React.useState(() => Number(window.localStorage.getItem("seen-rate-change")))
+  if (!last || seen >= last.sessionPartId) return null
+  const dismiss = () => {
+    window.localStorage.setItem("seen-rate-change", String(last.sessionPartId))
+    setSeen(last.sessionPartId)
+  }
+  return (
+    <div role="alert" className="space-y-3 rounded-xl bg-wait/15 p-4 text-wait">
+      <p className="font-semibold">Your rate has changed</p>
+      <p>
+        You were moved to {s.tableLabel} at {clockTime(last.endTime)}. From then on it is {rateText(s)}. Before, it was {rateText({ ...last, minimumType: 1, minimumMinutes: 0, minimumAmount: 0 })}, and what you played until the move keeps that price.
+      </p>
+      <Button variant="outline" className="h-11 w-full text-base" onClick={dismiss}>
+        OK
+      </Button>
+    </div>
   )
 }

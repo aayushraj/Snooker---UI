@@ -30,7 +30,7 @@ export function BillingSection() {
 
   return (
     <>
-      <PageHeader title="Billing" description="Bills are made when a game is stopped">
+      <PageHeader title="Billing" description="A bill is made when a game is stopped, or under Orders for people who only eat or drink">
         <Tabs value={tab} onValueChange={setTab}>
           <TabsList>
             <TabsTrigger value="open">To be paid</TabsTrigger>

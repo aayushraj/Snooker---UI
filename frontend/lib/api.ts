@@ -36,7 +36,13 @@ export async function api<T = void>(path: string, method: "GET" | "POST" | "PUT"
 
 export const post = <T = void>(path: string, body: unknown = {}) => api<T>(path, "POST", body)
 
+export const byMinute = 1
+export const byFrame = 2
+export const customerChooses = 3
+
 export interface RateTerms {
+  chargeBy: number
+  ratePerFrame: number
   ratePerMinute: number
   minimumType: number // 1 = time, 2 = amount
   minimumMinutes: number
@@ -58,13 +64,66 @@ export interface ClubInfo {
   publicUrl: string | null
 }
 
-export interface BoardSession {
+/** What was played before the game moved to a table with another rate. */
+export interface SessionPart {
+  sessionPartId: number
+  tableLabel: string
+  chargeBy: number
+  ratePerMinute: number
+  ratePerFrame: number
+  frames: number
+  playedMinutes: number
+  amount: number
+  endTime: string
+}
+
+export interface MenuItem {
+  itemId: number
+  categoryId: number
+  itemName: string
+  description: string | null
+  sellingPrice: number
+  isAvailable: boolean
+}
+
+export interface MenuCategory {
+  categoryId: number
+  categoryName: string
+  items: MenuItem[]
+}
+
+interface Order {
+  orderId: number
+  orderNumber: string
+  status: number // 1 = new, 2 = preparing, 3 = ready, 4 = served, 5 = cancelled
+  createdDate: string
+  notes: string | null
+  total: number
+  billed: boolean
+  lines: { itemName: string; quantity: number; unitPrice: number; total: number }[]
+}
+
+export interface BoardOrder extends Order {
+  sessionId: number | null
+  tableLabel: string | null
+  guestName: string | null
+}
+
+export interface GuestOrder extends Order {
+  paid: boolean
+  cancelReason: string | null
+}
+
+export interface BoardSession extends RateTerms {
+  tableRateId: number | null
+  frames: number
+  parts: SessionPart[]
+  ordersTotal: number
   sessionId: number
   sessionCode: string
   guestName: string | null
   startTime: string
   stopRequestedAt: string | null
-  ratePerMinute: number
   estimatedCharge: number
   hasPhone: boolean
 }
@@ -75,14 +134,17 @@ export interface BoardTable extends RateTerms {
   label: string
   status: number // 1 = in service, 2 = maintenance, 3 = out of order
   rateName: string
+  tableRateId: number
   session: BoardSession | null
-  requests: { requestId: number; guestName: string | null; createdDate: string; expiresAt: string }[]
+  requests: { requestId: number; guestName: string | null; chargeBy: number | null; createdDate: string; expiresAt: string }[]
   help: { helpRequestId: number; createdDate: string } | null
 }
 
 export interface Board {
   serverTime: string
   tables: BoardTable[]
+  /** still to be served or billed; empty for people who may not see orders */
+  orders: BoardOrder[]
 }
 
 export interface InvoiceSummary {
@@ -115,6 +177,9 @@ export interface GuestSession extends RateTerms {
   endTime: string | null
   stopRequestedAt: string | null
   guestName: string | null
+  frames: number
+  parts: SessionPart[]
+  ordersTotal: number
   chargeBlockMinutes: number
   estimatedCharge: number | null
   tableLabel: string | null
@@ -127,6 +192,8 @@ export interface GuestView {
   request: { requestId: number; status: number; decisionReason: string | null; expiresAt: string; tableLabel: string | null } | null
   session: GuestSession | null
   invoice: InvoiceDetails | null
+  orders: GuestOrder[]
+  hasMenu: boolean
 }
 
 export const paymentMethods: Record<number, string> = { 1: "Cash", 2: "Card", 3: "Wallet / QR", 4: "Bank transfer" }

@@ -26,7 +26,7 @@ export function InvoiceView({ invoice, paper }: { invoice: InvoiceDetails; paper
       </div>
       <div className="space-y-1 border-y border-dashed py-2">
         {invoice.lines.map((line, i) => (
-          <Row key={i} label={line.description} value={money(line.lineTotal)} />
+          <Row key={i} label={line.quantity > 1 ? `${line.quantity} × ${line.description}` : line.description} value={money(line.lineTotal)} />
         ))}
       </div>
       <div className="space-y-1">

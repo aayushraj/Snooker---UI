@@ -10,6 +10,8 @@ public static class Permissions
     public const string SessionTransfer = "SESSION.TRANSFER";
     public const string BillingView = "BILLING.VIEW";
     public const string BillingPay = "BILLING.PAY";
+    public const string OrderManage = "ORDER.MANAGE";
+    public const string MenuManage = "MENU.MANAGE";
     public const string ReportView = "REPORT.VIEW";
     public const string TableManage = "TABLE.MANAGE";
     public const string SettingsManage = "SETTINGS.MANAGE";

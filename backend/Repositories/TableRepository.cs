@@ -6,7 +6,7 @@ namespace SnookerClubApi.Repositories;
 public class TableRepository(Db db)
 {
     private const string Select = """
-        SELECT t.*, r.RateName, r.RatePerMinute, r.MinimumType, r.MinimumMinutes, r.MinimumAmount
+        SELECT t.*, r.RateName, r.ChargeBy, r.RatePerFrame, r.RatePerMinute, r.MinimumType, r.MinimumMinutes, r.MinimumAmount
         FROM SnookerTables t JOIN TableRates r ON r.TableRateId = t.TableRateId WHERE t.Status <> 0
         """;
 
@@ -41,15 +41,15 @@ public class TableRepository(Db db)
         db.First<TableRate>("SELECT * FROM TableRates WHERE TableRateId = @rateId AND Status <> 0", new { rateId });
 
     public Task<int> CreateRate(TableRate rate, int by) => db.Insert("""
-        INSERT INTO TableRates (RateName, RatePerMinute, MinimumType, MinimumMinutes, MinimumAmount, CreatedBy, ModifiedBy)
-        VALUES (@RateName, @RatePerMinute, @MinimumType, @MinimumMinutes, @MinimumAmount, @by, @by)
-        """, new { rate.RateName, rate.RatePerMinute, rate.MinimumType, rate.MinimumMinutes, rate.MinimumAmount, by });
+        INSERT INTO TableRates (RateName, ChargeBy, RatePerFrame, RatePerMinute, MinimumType, MinimumMinutes, MinimumAmount, CreatedBy, ModifiedBy)
+        VALUES (@RateName, @ChargeBy, @RatePerFrame, @RatePerMinute, @MinimumType, @MinimumMinutes, @MinimumAmount, @by, @by)
+        """, new { rate.RateName, rate.ChargeBy, rate.RatePerFrame, rate.RatePerMinute, rate.MinimumType, rate.MinimumMinutes, rate.MinimumAmount, by });
 
     public Task UpdateRate(TableRate rate, int by) => db.Execute("""
-        UPDATE TableRates SET RateName = @RateName, RatePerMinute = @RatePerMinute, MinimumType = @MinimumType,
+        UPDATE TableRates SET RateName = @RateName, ChargeBy = @ChargeBy, RatePerFrame = @RatePerFrame, RatePerMinute = @RatePerMinute, MinimumType = @MinimumType,
             MinimumMinutes = @MinimumMinutes, MinimumAmount = @MinimumAmount, Status = @Status,
             ModifiedBy = @by, ModifiedDate = SYSUTCDATETIME() WHERE TableRateId = @TableRateId
-        """, new { rate.TableRateId, rate.RateName, rate.RatePerMinute, rate.MinimumType, rate.MinimumMinutes, rate.MinimumAmount, rate.Status, by });
+        """, new { rate.TableRateId, rate.RateName, rate.ChargeBy, rate.RatePerFrame, rate.RatePerMinute, rate.MinimumType, rate.MinimumMinutes, rate.MinimumAmount, rate.Status, by });
 
     public async Task<bool> RateInUse(int rateId) =>
         await db.First<int>("SELECT COUNT(*) FROM SnookerTables WHERE TableRateId = @rateId AND Status <> 0", new { rateId }) > 0;

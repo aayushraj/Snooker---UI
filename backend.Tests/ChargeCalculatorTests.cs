@@ -55,4 +55,25 @@ public class ChargeCalculatorTests
 
     [Fact]
     public void Clock_going_backwards_charges_nothing() => Assert.Equal(0, After(-50, new ChargeTerms(5m, 1, 0, 0, 1)).Amount);
+
+    [Fact]
+    public void Frames_ignore_the_clock_and_the_minimum() =>
+        Assert.Equal(360m, ChargeCalculator.Calculate(Start, Start.AddHours(2), new ChargeTerms(5m, 1, 30, 0, 1, ChargeCalculator.ByFrame, 120m), default, 3).Amount);
+
+    [Fact]
+    public void A_move_charges_the_shared_minute_once()
+    {
+        var terms = new ChargeTerms(5m, 1, 0, 0, 1);
+        var before = ChargeCalculator.BeforeMove(Start, Start.AddSeconds(90), terms, default, 0); // 2 started minutes
+        var after = ChargeCalculator.Calculate(Start, Start.AddSeconds(180), terms with { RatePerMinute = 8m }, new Earlier(before.PlayedMinutes, before.Amount));
+        Assert.Equal((2, 10m, 1, 8m), (before.PlayedMinutes, before.Amount, after.PlayedMinutes, after.Amount));
+    }
+
+    [Theory]
+    [InlineData(1, 30, 0, 10, 160)]  // 10 minutes earlier, 2 here: 20 more make the 30 minutes
+    [InlineData(1, 30, 0, 40, 16)]   // the minimum was already played
+    [InlineData(2, 0, 100, 10, 50)]  // 50 paid earlier, so 50 is missing
+    [InlineData(2, 0, 100, 40, 16)]
+    public void The_minimum_counts_once_for_the_whole_game(int type, int minutes, decimal amount, int earlier, decimal expected) =>
+        Assert.Equal(expected, ChargeCalculator.Calculate(Start, Start.AddMinutes(earlier + 2), new ChargeTerms(8m, type, minutes, amount, 1), new Earlier(earlier, earlier * 5m)).Amount);
 }

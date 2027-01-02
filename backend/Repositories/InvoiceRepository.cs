@@ -12,16 +12,24 @@ public class DaySummary
     public decimal UnpaidAmount { get; set; }
 }
 
+/// <summary>One line of a new bill: table time or food and drink.</summary>
+public record BillLine(int Type, string Description, int Quantity, decimal UnitPrice, int? SessionId = null, int? OrderItemId = null)
+{
+    public const int Table = 1, FoodAndDrink = 2;
+    public decimal Total => Quantity * UnitPrice;
+}
+
 public class InvoiceRepository(Db db)
 {
     private const string Select = """
-        SELECT i.*, ISNULL(p.Paid, 0) AS PaidAmount, ISNULL(s.GuestName, c.FullName) AS CustomerName,
+        SELECT i.*, ISNULL(p.Paid, 0) AS PaidAmount, COALESCE(s.GuestName, o.GuestName, c.FullName) AS CustomerName,
                ISNULL(NULLIF(t.TableName, ''), 'Table ' + t.TableNumber) AS TableLabel
         FROM Invoices i
         JOIN Customers c ON c.CustomerId = i.CustomerId
         OUTER APPLY (SELECT SUM(Amount) AS Paid FROM Payments WHERE InvoiceId = i.InvoiceId AND Status = 1) p
         OUTER APPLY (SELECT TOP 1 SessionId FROM InvoiceLines WHERE InvoiceId = i.InvoiceId AND SessionId IS NOT NULL AND Status <> 0) l
         LEFT JOIN TableSessions s ON s.SessionId = l.SessionId
+        OUTER APPLY (SELECT TOP 1 GuestName FROM Orders WHERE InvoiceId = i.InvoiceId AND GuestName IS NOT NULL ORDER BY OrderId DESC) o
         LEFT JOIN SnookerTables t ON t.TableId = s.TableId
         WHERE i.Status <> 0
         """;
@@ -53,10 +61,10 @@ public class InvoiceRepository(Db db)
         VALUES (@number, @customerId, @date, @subTotal, @taxRate, @tax, @by, @by)
         """, new { number, customerId, date, subTotal, taxRate, tax, by });
 
-    public Task AddTableLine(int invoiceId, int sessionId, string description, decimal amount, int by) => db.Execute("""
-        INSERT INTO InvoiceLines (InvoiceId, LineType, SessionId, Description, UnitPrice, LineTotal, CreatedBy, ModifiedBy)
-        VALUES (@invoiceId, 1, @sessionId, @description, @amount, @amount, @by, @by)
-        """, new { invoiceId, sessionId, description, amount, by });
+    public Task AddLine(int invoiceId, BillLine line, int by) => db.Execute("""
+        INSERT INTO InvoiceLines (InvoiceId, LineType, SessionId, OrderItemId, Description, Quantity, UnitPrice, LineTotal, CreatedBy, ModifiedBy)
+        VALUES (@invoiceId, @Type, @SessionId, @OrderItemId, @Description, @Quantity, @UnitPrice, @Total, @by, @by)
+        """, new { invoiceId, line.Type, line.SessionId, line.OrderItemId, line.Description, line.Quantity, line.UnitPrice, line.Total, by });
 
     public Task<int> AddPayment(int invoiceId, int method, decimal amount, string? reference, DateTime paidAt, int by) => db.Insert("""
         INSERT INTO Payments (InvoiceId, PaymentMethod, Amount, ReferenceNumber, PaidAt, CreatedBy, ModifiedBy)

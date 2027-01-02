@@ -101,6 +101,7 @@ public static class Http
 {
     public static Task<JsonElement> Get(this HttpClient client, string url) => Read(client.GetAsync(url));
     public static Task<JsonElement> Post(this HttpClient client, string url, object? body = null) => Read(client.PostAsJsonAsync(url, body ?? new { }));
+    public static Task<JsonElement> Delete(this HttpClient client, string url) => Read(client.DeleteAsync(url));
     public static Task<JsonElement> Put(this HttpClient client, string url, object body) => Read(client.PutAsJsonAsync(url, body));
 
     private static async Task<JsonElement> Read(Task<HttpResponseMessage> call)

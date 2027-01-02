@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { BarChart3, CreditCard, Home, LogOut, Menu, Settings, Table, Users, WifiOff } from "lucide-react"
+import { BarChart3, CreditCard, Home, LogOut, Menu, Settings, Table, Users, UtensilsCrossed, WifiOff, BookOpen } from "lucide-react"
 import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -9,6 +9,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { BillingSection } from "@/components/billing-section"
 import { DashboardStats } from "@/components/dashboard-stats"
 import { ClubSettings } from "@/components/staff/club-settings"
+import { MenuSection } from "@/components/staff/menu-section"
+import { OrdersSection } from "@/components/staff/orders-section"
 import { StaffContext } from "@/components/staff/context"
 import { InvoiceDialog } from "@/components/staff/invoice-dialog"
 import { UsersAccess } from "@/components/staff/users-access"
@@ -16,13 +18,15 @@ import { TableManagement } from "@/components/table-management"
 import { TablesOverview } from "@/components/tables-overview"
 import { useLive, useServerClock } from "@/hooks/use-live"
 import { api, ApiError, type Board, type ClubInfo, type Me } from "@/lib/api"
-import { waiting } from "@/lib/board"
+import { atTables, newOrders, waiting } from "@/lib/board"
 
 const sections = [
   { id: "tables", title: "Tables", icon: Table, permission: "SESSION.VIEW", view: TablesOverview },
+  { id: "orders", title: "Orders", icon: UtensilsCrossed, permission: "ORDER.MANAGE", view: OrdersSection },
   { id: "dashboard", title: "Dashboard", icon: Home, permission: "SESSION.VIEW", view: DashboardStats },
   { id: "billing", title: "Billing", icon: CreditCard, permission: "BILLING.VIEW", view: BillingSection },
   { id: "setup", title: "Tables & rates", icon: BarChart3, permission: "TABLE.MANAGE", view: TableManagement },
+  { id: "menu", title: "Food menu", icon: BookOpen, permission: "MENU.MANAGE", view: MenuSection },
   { id: "users", title: "Users & access", icon: Users, permission: "USER.MANAGE", view: UsersAccess },
   { id: "settings", title: "Club settings", icon: Settings, permission: "SETTINGS.MANAGE", view: ClubSettings },
 ]
@@ -41,14 +45,15 @@ interface NavigationProps {
   items: typeof sections
   current: string
   onSelect: (id: string) => void
-  waitingCount: number
+  /** how many things wait in a section, by its id */
+  counts: Record<string, number>
 }
 
 /** The sections in the top bar; on narrower screens they are in a menu. */
-function Navigation({ items, current, onSelect, waitingCount }: NavigationProps) {
+function Navigation({ items, current, onSelect, counts }: NavigationProps) {
   return (
     <>
-      <nav aria-label="Main" className="hidden gap-1 xl:flex">
+      <nav aria-label="Main" className="hidden gap-1 min-[1440px]:flex">
         {items.map((item) => (
           <button
             key={item.id}
@@ -58,15 +63,15 @@ function Navigation({ items, current, onSelect, waitingCount }: NavigationProps)
             className={`flex h-14 items-center gap-2 border-b-2 px-3 text-[15px] ${current === item.id ? "border-ring font-semibold" : "border-transparent text-muted-foreground hover:text-foreground"}`}
           >
             {item.title}
-            {item.id === "tables" && <WaitingCount count={waitingCount} />}
+            <WaitingCount count={counts[item.id] ?? 0} />
           </button>
         ))}
       </nav>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="outline" className="h-11 xl:hidden">
+          <Button variant="outline" className="h-11 min-[1440px]:hidden">
             <Menu className="size-4" /> Menu
-            <WaitingCount count={waitingCount} />
+            <WaitingCount count={Object.values(counts).reduce((a, b) => a + b, 0)} />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-52">
@@ -74,6 +79,7 @@ function Navigation({ items, current, onSelect, waitingCount }: NavigationProps)
             <DropdownMenuItem key={item.id} className="h-11 text-base" aria-current={current === item.id ? "page" : undefined} onSelect={() => onSelect(item.id)}>
               <item.icon />
               <span className={current === item.id ? "font-semibold" : ""}>{item.title}</span>
+              <WaitingCount count={counts[item.id] ?? 0} />
             </DropdownMenuItem>
           ))}
         </DropdownMenuContent>
@@ -121,13 +127,13 @@ export function SnookerClubLayout({ me, club, reloadClub, onLogout, onLoginExpir
 
   const View = items.find((s) => s.id === current)?.view
   return (
-    <StaffContext.Provider value={{ me, club, board, now, can, reloadBoard, reloadClub, openInvoice: setInvoiceId, version }}>
+    <StaffContext.Provider value={{ me, club, board, now, can, reloadBoard, reloadClub, go: setCurrent, openInvoice: setInvoiceId, version }}>
       <header className="sticky top-0 z-30 flex min-h-14 items-center gap-3 border-b bg-background/75 px-4 backdrop-blur-lg md:px-8">
         <span className="mr-auto flex min-w-0 items-center gap-2.5">
           <span aria-hidden="true" className="size-6 shrink-0 rounded-full bg-[radial-gradient(circle_at_35%_28%,#ee9a8e_0_12%,#b32d22_30%)]" />
           <span className="truncate font-display text-xl font-semibold">{club.name || "Snooker Club"}</span>
         </span>
-        <Navigation items={items} current={current ?? ""} onSelect={setCurrent} waitingCount={waiting(board).length} />
+        <Navigation items={items} current={current ?? ""} onSelect={setCurrent} counts={{ tables: atTables(board).length, orders: newOrders(board).length }} />
         <span className="hidden max-w-56 truncate text-sm text-muted-foreground sm:block">
           {me.fullName} · {me.roles.join(", ")}
         </span>

@@ -1,22 +1,25 @@
 "use client"
 
 import * as React from "react"
-import { ArrowRightLeft, Ban, Check, CircleHelp, Clock3, Minus, MoreVertical, Play, Smartphone, Square, StopCircle } from "lucide-react"
+import { ArrowRightLeft, Ban, Check, CircleHelp, Clock3, Minus, MoreVertical, Play, Plus, Smartphone, Square, StopCircle } from "lucide-react"
+import { toast } from "sonner"
 import { FlatTable } from "@/components/flat-table"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
+import { ChargeChoice } from "@/components/charge-choice"
+import { AddOrder } from "@/components/staff/add-order"
 import { Confirm } from "@/components/staff/confirm"
 import { useStaff } from "@/components/staff/context"
 import { PageHeader } from "@/components/staff/page-header"
 import { useAction } from "@/hooks/use-action"
-import { type BoardSession, type BoardTable, post } from "@/lib/api"
-import { waiting } from "@/lib/board"
-import { clockTime, duration, minimumText, money, rateText } from "@/lib/format"
+import { type BoardSession, type BoardTable, byFrame, byMinute, customerChooses, post } from "@/lib/api"
+import { atTables, waiting } from "@/lib/board"
+import { clockTime, duration, framesText, minimumText, money, partText, rateText } from "@/lib/format"
 
-type Action = "start" | "approve" | "reject" | "stop" | "cancel" | "transfer" | "phone"
+type Action = "start" | "approve" | "reject" | "stop" | "cancel" | "transfer" | "phone" | "order"
 interface Open {
   action: Action
   table: BoardTable
@@ -41,6 +44,14 @@ const closedText = (t: BoardTable) => (t.status === 2 ? "Maintenance" : "Out of 
 
 const name = (s: BoardSession) => s.guestName || "Walk-in customer"
 
+/** A table with the same rate, or the same price, changes nothing for the customer. */
+function changesPrice(s: BoardSession, t: BoardTable, by: number) {
+  if (s.tableRateId === t.tableRateId) return false
+  if (s.chargeBy !== by) return true
+  if (by === byFrame) return s.ratePerFrame !== t.ratePerFrame
+  return s.ratePerMinute !== t.ratePerMinute || s.minimumType !== t.minimumType || s.minimumMinutes !== t.minimumMinutes || s.minimumAmount !== t.minimumAmount
+}
+
 export function TablesOverview() {
   const { board, can } = useStaff()
   const [open, setOpen] = React.useState<Open | null>(null)
@@ -48,7 +59,7 @@ export function TablesOverview() {
   // Chosen once and then only by the person, so the buttons never change under their finger.
   const [selectedId, setSelectedId] = React.useState<number | null>(null)
   const [sheet, setSheet] = React.useState(false)
-  const first = board && (waiting(board)[0]?.tableId ?? board.tables[0]?.tableId)
+  const first = board && (atTables(board).sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0]?.tableId ?? board.tables[0]?.tableId)
   React.useEffect(() => {
     if (first) setSelectedId((id) => id ?? first)
   }, [first])
@@ -120,7 +131,7 @@ export function TablesOverview() {
 }
 
 function HappeningNow({ onReview }: { onReview: (tableId: number) => void }) {
-  const { board } = useStaff()
+  const { board, go } = useStaff()
   const items = waiting(board)
   return (
     <section className="glass rounded-2xl px-5 py-4">
@@ -131,7 +142,7 @@ function HappeningNow({ onReview }: { onReview: (tableId: number) => void }) {
           <li key={item.key} className="flex min-h-16 items-center gap-3 text-[15px]">
             <span className="tabular-nums text-muted-foreground">{clockTime(item.at)}</span>
             <span className="min-w-0 flex-1 break-words">{item.text}</span>
-            <Button variant="outline" className="h-11 border-ring bg-ring/12 px-3" onClick={() => onReview(item.tableId)}>
+            <Button variant="outline" className="h-11 border-ring bg-ring/12 px-3" onClick={() => (item.tableId === null ? go("orders") : onReview(item.tableId))}>
               Review
             </Button>
           </li>
@@ -148,7 +159,7 @@ function Tile({ table: t, selected, faded, onSelect }: { table: BoardTable; sele
   const state = states[key]
   const extra = t.requests.length > 1 ? ` and ${t.requests.length - 1} more` : ""
   const note =
-    key === "playing" ? `About ${money(s!.estimatedCharge)}`
+    key === "playing" ? `About ${money(s!.estimatedCharge + s!.ordersTotal)}`
     : key === "stopping" ? `Asked at ${clockTime(s!.stopRequestedAt!)}`
     : key === "asked" ? `${t.requests[0].guestName || "Walk-in customer"}${extra}, asked at ${clockTime(t.requests[0].createdDate)}`
     : key === "closed" ? closedText(t)
@@ -202,10 +213,19 @@ function Fact({ label, value }: { label: string; value: string }) {
 
 /** One table, with everything the staff member may do there. */
 function Details({ table: t, onOpen }: { table: BoardTable; onOpen: (action: Action, requestId?: number) => void }) {
-  const { now, can, reloadBoard } = useStaff()
+  const { board, now, can, reloadBoard, go } = useStaff()
   const { busy, run } = useAction()
   const s = t.session
   const key = stateOf(t)
+  const orders = s ? board!.orders.filter((o) => o.sessionId === s.sessionId) : []
+  const save = (path: string, body?: unknown) => () =>
+    void run(async () => {
+      try {
+        await post(path, body)
+      } finally {
+        await reloadBoard()
+      }
+    })
   return (
     <div className="space-y-4">
       <div className="flex items-baseline justify-between gap-3 pr-9 lg:pr-0">
@@ -217,7 +237,7 @@ function Details({ table: t, onOpen }: { table: BoardTable; onOpen: (action: Act
           <span className="flex items-center gap-2">
             <CircleHelp className="size-4 shrink-0" /> Needs help since {clockTime(t.help.createdDate)}
           </span>
-          <Button variant="outline" disabled={busy} onClick={() => void run(async () => { await post(`/help/${t.help!.helpRequestId}/done`); await reloadBoard() })}>
+          <Button variant="outline" disabled={busy} onClick={save(`/help/${t.help.helpRequestId}/done`)}>
             Done
           </Button>
         </div>
@@ -229,12 +249,52 @@ function Details({ table: t, onOpen }: { table: BoardTable; onOpen: (action: Act
             <Fact label="Customer" value={name(s)} />
             <Fact label="Started" value={clockTime(s.startTime)} />
             {s.stopRequestedAt && <Fact label="Asked to stop" value={clockTime(s.stopRequestedAt)} />}
-            <Fact label="Estimate" value={money(s.estimatedCharge)} />
+            {s.parts.map((p) => (
+              <Fact key={p.sessionPartId} label={p.tableLabel} value={partText(p)} />
+            ))}
+            {(s.ordersTotal > 0 || s.parts.length > 0) && <Fact label={s.parts.length ? "All tables" : "Table"} value={money(s.estimatedCharge)} />}
+            {s.ordersTotal > 0 && <Fact label="Food and drinks" value={money(s.ordersTotal)} />}
+            <Fact label="Estimate" value={money(s.estimatedCharge + s.ordersTotal)} />
           </>
         )}
-        <Fact label="Rate" value={rateText(s ? { ...t, ratePerMinute: s.ratePerMinute } : t)} />
+        <Fact label="Rate" value={rateText(s ?? t)} />
       </dl>
       {!s && <p className="text-muted-foreground">{minimumText(t)}</p>}
+      {s?.chargeBy === byFrame && (
+        <div className="flex items-center justify-between gap-3 rounded-xl bg-white/8 p-3">
+          <span aria-live="polite" className="font-semibold tabular-nums">{framesText(s.frames)} finished</span>
+          {can("SESSION.STOP") && (
+            <span className="flex gap-2">
+              <Button variant="outline" className="size-11" aria-label="One frame less" disabled={busy || s.frames === 0} onClick={save(`/sessions/${s.sessionId}/frames`, { frames: s.frames - 1 })}>
+                <Minus className="size-4" />
+              </Button>
+              <Button variant="outline" className="h-11" disabled={busy} onClick={save(`/sessions/${s.sessionId}/frames`, { frames: s.frames + 1 })}>
+                <Plus className="size-4" /> Frame
+              </Button>
+            </span>
+          )}
+        </div>
+      )}
+      {s && can("ORDER.MANAGE") && (
+        <section aria-label="Food and drinks" className="space-y-2">
+          {orders.map((o) => (
+            <div key={o.orderId} className={`flex items-center justify-between gap-3 rounded-xl p-3 ${o.status === 1 ? "bg-wait/12" : "bg-white/8"}`}>
+              <div className="min-w-0 text-[15px]">
+                <p className="break-words">{o.lines.map((l) => `${l.quantity} × ${l.itemName}`).join(", ")}</p>
+                <p className={o.status === 1 ? "text-wait" : "text-muted-foreground"}>{{ 1: "New", 2: "Preparing", 3: "Ready", 4: "Served" }[o.status]}, {money(o.total)}</p>
+              </div>
+              {o.status < 4 && (
+                <Button variant="outline" className="h-11" onClick={() => go("orders")}>
+                  {o.status === 1 ? "Answer" : "Open"}
+                </Button>
+              )}
+            </div>
+          ))}
+          <Button variant="outline" className="h-11 w-full" onClick={() => onOpen("order")}>
+            <Plus className="size-4" /> Add food or drinks
+          </Button>
+        </section>
+      )}
       {s && (
         <div className="flex gap-2">
           {can("SESSION.STOP") && (
@@ -273,7 +333,10 @@ function Details({ table: t, onOpen }: { table: BoardTable; onOpen: (action: Act
           <div key={r.requestId} className="space-y-3 rounded-xl bg-wait/12 p-3">
             <div>
               <p className="break-words font-semibold">{r.guestName || "Walk-in customer"}</p>
-              <p className="text-sm text-muted-foreground">Asked at {clockTime(r.createdDate)}</p>
+              <p className="text-sm text-muted-foreground">
+                Asked at {clockTime(r.createdDate)}
+                {t.chargeBy === customerChooses && r.chargeBy && `, wants to pay ${rateText({ ...t, chargeBy: r.chargeBy })}`}
+              </p>
             </div>
             {can("SESSION.START") && (
               <div className="grid grid-cols-2 gap-2">
@@ -302,6 +365,8 @@ function ActionDialog({ open, onClose }: { open: Open; onClose: () => void }) {
   const s = t.session
   const [text, setText] = React.useState("")
   const [target, setTarget] = React.useState<number | null>(null)
+  const [chargeBy, setChargeBy] = React.useState(s?.chargeBy ?? byMinute)
+  const [frames, setFrames] = React.useState(s?.frames ? String(s.frames) : "")
   const act = (path: string, body?: unknown) => async () => {
     await post(path, body)
     await reloadBoard()
@@ -314,17 +379,26 @@ function ActionDialog({ open, onClose }: { open: Open; onClose: () => void }) {
     </div>
   )
 
+  const countFrames = (label: string) => s?.chargeBy === byFrame && (
+    <div className="space-y-2">
+      <Label htmlFor="frames">{label}</Label>
+      <Input id="frames" required type="number" inputMode="numeric" min={s.parts.length || action === "transfer" ? 0 : 1} max={500} value={frames} onChange={(e) => setFrames(e.target.value)} />
+      <p className="text-sm tabular-nums text-muted-foreground">{money(Number(frames) * s.ratePerFrame)}</p>
+    </div>
+  )
+
   switch (action) {
     case "start":
       return (
-        <Confirm title={`Start ${t.label}?`} description={`The timer starts now. ${rateText(t)}. ${minimumText(t)}.`} action="Start game" success={`${t.label} started`} onClose={onClose} onConfirm={act(`/tables/${t.tableId}/start`, { guestName: text })}>
+        <Confirm title={`Start ${t.label}?`} description={`The timer starts now. ${rateText(t)}. ${minimumText(t)}.`} action="Start game" success={`${t.label} started`} onClose={onClose} onConfirm={act(`/tables/${t.tableId}/start`, { guestName: text, chargeBy: t.chargeBy === customerChooses ? chargeBy : null })}>
+          {t.chargeBy === customerChooses && <ChargeChoice rate={t} value={chargeBy} onChange={setChargeBy} />}
           {field("Customer name (optional)")}
         </Confirm>
       )
     case "approve": {
       const request = t.requests.find((r) => r.requestId === requestId)
       return (
-        <Confirm title={`Start ${t.label} for ${request?.guestName || "this customer"}?`} description="Check that the customer is at the table. The timer starts now." action="Start game" success={`${t.label} started`} onClose={onClose} onConfirm={act(`/requests/${requestId}/approve`)} />
+        <Confirm title={`Start ${t.label} for ${request?.guestName || "this customer"}?`} description={`Check that the customer is at the table. The timer starts now. ${rateText({ ...t, chargeBy: request?.chargeBy ?? t.chargeBy })}.`} action="Start game" success={`${t.label} started`} onClose={onClose} onConfirm={act(`/requests/${requestId}/approve`)} />
       )
     }
     case "reject":
@@ -336,12 +410,21 @@ function ActionDialog({ open, onClose }: { open: Open; onClose: () => void }) {
     case "stop": {
       if (!s) return null
       const stop = (atRequestedTime: boolean) => async () => {
-        const { invoiceId } = await post<{ invoiceId: number }>(`/sessions/${s.sessionId}/stop`, { atRequestedTime })
+        const { invoiceId } = await post<{ invoiceId: number }>(`/sessions/${s.sessionId}/stop`, { atRequestedTime, frames: s.chargeBy === byFrame ? Number(frames) : null })
         await reloadBoard()
         if (can("BILLING.VIEW")) openInvoice(invoiceId)
       }
+      const keepPlaying = <KeepPlaying onClick={act(`/sessions/${s.sessionId}/keep-playing`)} onClose={onClose} />
+      // By the frame the time does not matter, so there is nothing to choose.
+      if (s.stopRequestedAt && s.chargeBy === byFrame)
+        return (
+          <Confirm title={`Stop ${t.label}?`} description={`${name(s)} asked to stop at ${clockTime(s.stopRequestedAt)}. The bill is made now and cannot be undone.`} action="Stop and make bill" onClose={onClose} onConfirm={stop(true)}>
+            {countFrames("Frames played")}
+            {keepPlaying}
+          </Confirm>
+        )
       if (!s.stopRequestedAt)
-        return <Confirm title={`Stop ${t.label}?`} description={`${name(s)} has played ${duration(s.startTime, now)}. The bill is made now and cannot be undone.`} action="Stop and make bill" onClose={onClose} onConfirm={stop(false)} />
+        return <Confirm title={`Stop ${t.label}?`} description={`${name(s)} has played ${duration(s.startTime, now)}. The bill is made now and cannot be undone.`} action="Stop and make bill" onClose={onClose} onConfirm={stop(false)}>{countFrames("Frames played")}</Confirm>
       return (
         <Confirm
           title={`Stop ${t.label}?`}
@@ -351,23 +434,34 @@ function ActionDialog({ open, onClose }: { open: Open; onClose: () => void }) {
           onClose={onClose}
           onConfirm={stop(true)}
         >
-          <KeepPlaying onClick={act(`/sessions/${s.sessionId}/keep-playing`)} onClose={onClose} />
+          {keepPlaying}
         </Confirm>
       )
     }
     case "cancel":
       return (
         s && (
-          <Confirm title={`Cancel the game at ${t.label}?`} description="Use this only when a game was started by mistake. Nothing is charged, and your name and reason are recorded." action="Cancel game" destructive disabled={!text.trim()} success="Game cancelled" onClose={onClose} onConfirm={act(`/sessions/${s.sessionId}/cancel`, { reason: text })}>
+          <Confirm title={`Cancel the game at ${t.label}?`} description="Use this only when a game was started by mistake. Nothing is charged for the table, and your name and reason are recorded." action="Cancel game" destructive disabled={!text.trim()} success="Game cancelled" onClose={onClose} onConfirm={act(`/sessions/${s.sessionId}/cancel`, { reason: text })}>
             {field("Reason", true)}
           </Confirm>
         )
       )
     case "transfer": {
       const free = board!.tables.filter((x) => x.status === 1 && !x.session)
+      if (!s) return null
+      const to = free.find((x) => x.tableId === target)
+      const both = to?.chargeBy === customerChooses && to.tableRateId !== s.tableRateId
+      const by = both ? chargeBy : (to?.chargeBy ?? s.chargeBy)
+      const changes = !!to && changesPrice(s, to, by)
+      const newRate = to && rateText({ ...to, chargeBy: by })
+      const move = async () => {
+        const { rateChanged } = await post<{ rateChanged: boolean }>(`/sessions/${s.sessionId}/transfer`, { tableId: target, chargeBy: both ? by : null, frames: s.chargeBy === byFrame ? Number(frames) : null })
+        await reloadBoard()
+        if (rateChanged) toast.warning(`${name(s)} now plays at ${to!.label} for ${newRate}. ${s.hasPhone ? "Their phone shows the new rate too." : "No phone is connected, so please tell them."}`, { duration: 10_000 })
+        else toast.success(`Game moved to ${to!.label}. The rate stays the same.`)
+      }
       return (
-        s && (
-          <Confirm title={`Move ${name(s)} from ${t.label}`} description={`The timer keeps running and the rate stays ${rateText({ ...t, ratePerMinute: s.ratePerMinute })}.`} action="Move" disabled={target === null} success="Game moved" onClose={onClose} onConfirm={act(`/sessions/${s.sessionId}/transfer`, { tableId: target })}>
+          <Confirm title={`Move ${name(s)} from ${t.label}`} description={`The timer keeps running. The rate now is ${rateText(s)}.`} action={changes ? "Move and change rate" : "Move"} disabled={!to} onClose={onClose} onConfirm={move}>
             {free.length === 0 ? (
               <p className="text-sm">No table is free.</p>
             ) : (
@@ -379,10 +473,18 @@ function ActionDialog({ open, onClose }: { open: Open; onClose: () => void }) {
                 ))}
               </div>
             )}
+            {both && <ChargeChoice rate={to} value={chargeBy} onChange={setChargeBy} />}
+            {changes && countFrames(`Frames finished at ${t.label}`)}
+            {to && (
+              <p role="status" className={`rounded-xl p-3 text-[15px] ${changes ? "bg-wait/15 text-wait" : "bg-white/8"}`}>
+                {changes ? `The rate changes from ${rateText(s)} to ${newRate}. What was played until now keeps the old rate. ${s.hasPhone ? "Their phone shows the change too." : "No phone is connected, so please tell them."}` : "The rate stays the same."}
+              </p>
+            )}
           </Confirm>
-        )
       )
     }
+    case "order":
+      return s && <AddOrder sessionId={s.sessionId} onClose={onClose} />
     case "phone":
       return s && <PhoneCode sessionId={s.sessionId} label={t.label} onClose={onClose} />
   }

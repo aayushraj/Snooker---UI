@@ -13,7 +13,7 @@ import { Confirm } from "@/components/staff/confirm"
 import { useStaff } from "@/components/staff/context"
 import { PageHeader } from "@/components/staff/page-header"
 import { useAction } from "@/hooks/use-action"
-import { api, post, type RateTerms } from "@/lib/api"
+import { api, byFrame, byMinute, customerChooses, post, type RateTerms } from "@/lib/api"
 import { minimumText, rateText } from "@/lib/format"
 
 interface Rate extends RateTerms {
@@ -60,12 +60,12 @@ export function TableManagement() {
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0">
             <CardTitle>Rates</CardTitle>
-            <Button size="sm" onClick={() => setEditRate({ minimumType: 1 })}>
+            <Button size="sm" onClick={() => setEditRate({ minimumType: 1, chargeBy: byMinute })}>
               <Plus className="size-4" /> Add rate
             </Button>
           </CardHeader>
           <CardContent className="divide-y">
-            {rates.length === 0 && <p className="text-sm text-muted-foreground">Start here: add what a table costs per minute.</p>}
+            {rates.length === 0 && <p className="text-sm text-muted-foreground">Start here: add what a table costs per minute or per frame.</p>}
             {rates.map((r) => (
               <div key={r.tableRateId} className="flex items-center justify-between gap-3 py-3">
                 <div>
@@ -131,15 +131,21 @@ export function TableManagement() {
 function RateDialog({ rate, onClose, onSaved }: { rate: Partial<Rate>; onClose: () => void; onSaved: () => Promise<void> }) {
   const [form, setForm] = React.useState({
     rateName: rate.rateName ?? "",
+    chargeBy: rate.chargeBy ?? byMinute,
     ratePerMinute: rate.ratePerMinute?.toString() ?? "",
+    ratePerFrame: rate.ratePerFrame?.toString() ?? "",
     minimumType: rate.minimumType ?? 1,
     minimum: (rate.minimumType === 2 ? rate.minimumAmount : rate.minimumMinutes)?.toString() ?? "0",
   })
   const id = rate.tableRateId
+  const minute = form.chargeBy !== byFrame
+  const frame = form.chargeBy !== byMinute
   const save = async () => {
     const body = {
       rateName: form.rateName,
-      ratePerMinute: Number(form.ratePerMinute),
+      chargeBy: form.chargeBy,
+      ratePerMinute: minute ? Number(form.ratePerMinute) : 0,
+      ratePerFrame: frame ? Number(form.ratePerFrame) : 0,
       minimumType: form.minimumType,
       minimumMinutes: form.minimumType === 1 ? Number(form.minimum) : 0,
       minimumAmount: form.minimumType === 2 ? Number(form.minimum) : 0,
@@ -155,11 +161,25 @@ function RateDialog({ rate, onClose, onSaved }: { rate: Partial<Rate>; onClose: 
         <Input id="rateName" required maxLength={50} placeholder="Standard" value={form.rateName} onChange={(e) => setForm({ ...form, rateName: e.target.value })} />
       </div>
       <div className="space-y-2">
+        <Label htmlFor="chargeBy">Charge by</Label>
+        <select id="chargeBy" className={selectClass} value={form.chargeBy} onChange={(e) => setForm({ ...form, chargeBy: Number(e.target.value) })}>
+          <option value={byMinute}>The minute</option>
+          <option value={byFrame}>The frame (per game)</option>
+          <option value={customerChooses}>Either: the customer chooses</option>
+        </select>
+      </div>
+      {frame && (
+        <div className="space-y-2">
+          <Label htmlFor="ratePerFrame">Price per frame</Label>
+          <Input id="ratePerFrame" required type="number" min="0" step="0.01" value={form.ratePerFrame} onChange={(e) => setForm({ ...form, ratePerFrame: e.target.value })} />
+        </div>
+      )}
+      {minute && <div className="space-y-2">
         <Label htmlFor="ratePerMinute">Price per minute</Label>
         <Input id="ratePerMinute" required type="number" min="0" step="0.0001" value={form.ratePerMinute} onChange={(e) => setForm({ ...form, ratePerMinute: e.target.value })} />
         {Number(form.ratePerMinute) > 0 && <p className="text-xs text-muted-foreground">{(Number(form.ratePerMinute) * 60).toFixed(2)} per hour</p>}
-      </div>
-      <div className="grid grid-cols-2 gap-3">
+      </div>}
+      {minute && <div className="grid grid-cols-2 gap-3">
         <div className="space-y-2">
           <Label htmlFor="minimumType">Minimum charge by</Label>
           <select id="minimumType" className={selectClass} value={form.minimumType} onChange={(e) => setForm({ ...form, minimumType: Number(e.target.value), minimum: "0" })}>
@@ -171,7 +191,7 @@ function RateDialog({ rate, onClose, onSaved }: { rate: Partial<Rate>; onClose: 
           <Label htmlFor="minimum">{form.minimumType === 1 ? "Minimum minutes" : "Minimum amount"}</Label>
           <Input id="minimum" required type="number" min="0" step={form.minimumType === 1 ? "1" : "0.01"} value={form.minimum} onChange={(e) => setForm({ ...form, minimum: e.target.value })} />
         </div>
-      </div>
+      </div>}
     </Confirm>
   )
 }

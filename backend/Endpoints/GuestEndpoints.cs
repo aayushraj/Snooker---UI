@@ -3,12 +3,12 @@ using SnookerClubApi.Services;
 
 namespace SnookerClubApi.Endpoints;
 
-/// <summary>Open to customers. A cookie identifies the phone; nothing here accepts a session or customer id.</summary>
+/// <summary>Open to customers. A cookie identifies the phone; nothing here accepts a session or customer id, and an order only from the phone that sent it.</summary>
 public static class GuestEndpoints
 {
     private const string Cookie = "sc_guest";
 
-    public record PlayInput(string? Name);
+    public record PlayInput(string? Name, int? ChargeBy);
     public record ConnectInput(string? Code);
     public record HelpInput(bool AtMyGame);
 
@@ -20,12 +20,21 @@ public static class GuestEndpoints
             await guests.View(code, await guests.Device(http.Request.Cookies[Cookie])));
 
         group.MapPost("/request", async (string code, PlayInput input, HttpContext http, GuestService guests) =>
-            await guests.RequestToPlay(code, await DeviceOrNew(http, guests), input.Name));
+            await guests.RequestToPlay(code, await DeviceOrNew(http, guests), input.Name, input.ChargeBy));
 
         group.MapPost("/cancel-request", async (HttpContext http, GuestService guests) => await guests.CancelRequest(await KnownDevice(http, guests)));
         group.MapPost("/request-stop", async (HttpContext http, GuestService guests) => await guests.RequestStop(await KnownDevice(http, guests)));
         group.MapPost("/help", async (string code, HelpInput? input, HttpContext http, GuestService guests) =>
             await guests.AskForHelp(code, await guests.Device(http.Request.Cookies[Cookie]), input?.AtMyGame ?? false));
+        group.MapGet("/menu", async (string code, GuestService guests, MenuService menu) =>
+        {
+            await guests.Table(code); // only for people with a code
+            return await menu.Menu(all: false);
+        });
+        group.MapPost("/orders", async (string code, PlaceOrder input, HttpContext http, GuestService guests, OrderService orders) =>
+            await orders.FromPhone((await guests.Table(code)).TableId, await DeviceOrNew(http, guests), input));
+        group.MapPost("/orders/{id:int}/cancel", async (int id, HttpContext http, GuestService guests, OrderService orders) =>
+            await orders.CancelFromPhone(id, await KnownDevice(http, guests)));
         group.MapPost("/connect", async (string code, ConnectInput input, HttpContext http, GuestService guests) =>
             await guests.ConnectPhone(code, await DeviceOrNew(http, guests), input.Code));
     }

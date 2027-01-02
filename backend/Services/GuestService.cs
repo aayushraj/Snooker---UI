@@ -9,7 +9,7 @@ namespace SnookerClubApi.Services;
 
 /// <summary>What a customer can see and do from their own phone. Everything is limited to the phone's own session.</summary>
 public class GuestService(
-    Db db, TableRepository tables, SessionRepository sessions, GuestRepository guests, InvoiceRepository invoices,
+    Db db, TableRepository tables, SessionRepository sessions, GuestRepository guests, InvoiceRepository invoices, OrderRepository orders, MenuRepository menu,
     SettingRepository settings, BillingService billing, Notifier notifier, TimeProvider time)
 {
     public static readonly TimeSpan DeviceLifetime = TimeSpan.FromDays(30);
@@ -36,21 +36,28 @@ public class GuestService(
         var running = await sessions.RunningOnTable(table.TableId);
 
         object? mySession = null, myRequest = null, myInvoice = null;
+        List<Order> myOrders = [];
         if (deviceId is { } device)
         {
             var since = now - ShowFinishedFor;
             var session = await sessions.LatestOfDevice(device, since);
+            myOrders = await orders.OfDevice(device, since);
+            // After the game only what still has to be brought; the rest is on the bill.
+            if (session is not null)
+                myOrders.AddRange((await orders.OfSession(session.SessionId)).Where(o => session.Status == SessionStatus.Running || o.Status < OrderStatus.Served));
             var request = await guests.LatestOfDevice(device, since);
             // A newer request than the last session means the customer wants to play again.
             if (request is not null && (session is null || (session.Status != SessionStatus.Running && request.SessionId != session.SessionId && request.CreatedDate >= session.EndTime)))
-                myRequest = new { request.RequestId, request.Status, request.DecisionReason, request.ExpiresAt, TableLabel = (await tables.Find(request.TableId))?.Label };
+                myRequest = new { request.RequestId, request.Status, request.DecisionReason, request.ChargeBy, request.ExpiresAt, TableLabel = (await tables.Find(request.TableId))?.Label };
             else if (session is not null)
             {
                 mySession = new
                 {
                     session.SessionId, session.Status, session.StartTime, session.EndTime, session.StopRequestedAt, session.GuestName,
+                    session.ChargeBy, session.RatePerFrame, session.Frames, Parts = SessionService.Parts(session),
                     session.RatePerMinute, session.MinimumType, session.MinimumMinutes, session.MinimumAmount, session.ChargeBlockMinutes,
-                    EstimatedCharge = session.Status == SessionStatus.Running ? SessionService.ChargeUntil(session, session.StopRequestedAt ?? now).Amount : (decimal?)null,
+                    EstimatedCharge = session.Status == SessionStatus.Running ? SessionService.TotalUntil(session, session.StopRequestedAt ?? now) : (decimal?)null,
+                    OrdersTotal = OrderService.Agreed(myOrders.Where(o => o.SessionId == session.SessionId)),
                     TableLabel = (await tables.Find(session.TableId))?.Label,
                 };
                 if (await invoices.IdOfSession(session.SessionId) is { } invoiceId) myInvoice = await billing.Details(invoiceId);
@@ -63,14 +70,15 @@ public class GuestService(
             Club = new { Name = await settings.Get(SettingRepository.ClubName), Currency = await settings.Get(SettingRepository.Currency), TimeZone = await settings.Get(SettingRepository.TimeZone) },
             Table = new
             {
-                table.Label, table.RatePerMinute, table.MinimumType, table.MinimumMinutes, table.MinimumAmount,
+                table.Label, table.ChargeBy, table.RatePerFrame, table.RatePerMinute, table.MinimumType, table.MinimumMinutes, table.MinimumAmount,
                 State = table.Status != TableStatus.InService ? "outOfService" : running is not null ? "occupied" : "available",
             },
             Request = myRequest, Session = mySession, Invoice = myInvoice,
+            Orders = myOrders.OrderByDescending(o => o.OrderId).Select(OrderService.ForGuest), HasMenu = (await menu.Items()).Count > 0,
         };
     }
 
-    public async Task RequestToPlay(string code, int deviceId, string? name)
+    public async Task RequestToPlay(string code, int deviceId, string? name, int? chargeBy)
     {
         name = Text.Optional(name, "Name", 100);
         var table = await Table(code);
@@ -82,7 +90,7 @@ public class GuestService(
             if (await sessions.RunningOnTable(table.TableId) is not null) throw AppException.Conflict("This table is being used right now.");
             if (await sessions.LatestOfDevice(deviceId, now) is { Status: SessionStatus.Running }) throw AppException.Conflict("You are already playing.");
             if (await guests.PendingCount(table.TableId) >= MaxPendingPerTable) throw AppException.Conflict("Too many people are asking for this table. Please see the staff.");
-            await guests.CreateRequest(table.TableId, deviceId, name, now.AddMinutes((double)await settings.GetNumber(SettingRepository.RequestExpiry)));
+            await guests.CreateRequest(table.TableId, deviceId, name, SessionService.ChooseChargeBy(table, chargeBy), now.AddMinutes((double)await settings.GetNumber(SettingRepository.RequestExpiry)));
         });
         await notifier.Changed();
     }

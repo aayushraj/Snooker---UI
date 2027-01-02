@@ -8,7 +8,8 @@ using SnookerClubApi.Repositories;
 namespace SnookerClubApi.Services;
 
 public record SaveTable(string? TableNumber, string? TableName, int TableRateId, int Status);
-public record SaveRate(string? RateName, decimal RatePerMinute, int MinimumType, int MinimumMinutes, decimal MinimumAmount);
+public record SaveRate(string? RateName, decimal RatePerMinute, int MinimumType, int MinimumMinutes, decimal MinimumAmount,
+    int ChargeBy = ChargeCalculator.ByMinute, decimal RatePerFrame = 0);
 
 /// <summary>Tables, rates and club settings.</summary>
 public class ConfigService(Db db, TableRepository tables, SessionRepository sessions, SettingRepository settings, AuditRepository audit, Notifier notifier)
@@ -66,14 +67,18 @@ public class ConfigService(Db db, TableRepository tables, SessionRepository sess
 
     public async Task SaveRate(int? rateId, SaveRate input, CurrentUser me)
     {
-        if (input.RatePerMinute is < 0 or > 100_000) throw AppException.Invalid("Enter a valid rate.");
+        if (input.ChargeBy is not (ChargeCalculator.ByMinute or ChargeCalculator.ByFrame or ChargeCalculator.CustomerChooses)) throw AppException.Invalid("Choose how to charge.");
+        bool byMinute = input.ChargeBy != ChargeCalculator.ByFrame, byFrame = input.ChargeBy != ChargeCalculator.ByMinute;
+        if (byMinute && input.RatePerMinute is < 0 or > 100_000) throw AppException.Invalid("Enter a valid price per minute.");
+        if (byFrame && (input.RatePerFrame is < 0 or > 1_000_000 || input.RatePerFrame != ChargeCalculator.Money(input.RatePerFrame))) throw AppException.Invalid("Enter a valid price per frame.");
         if (input.MinimumType is not (ChargeCalculator.MinimumByTime or ChargeCalculator.MinimumByAmount)) throw AppException.Invalid("Choose the kind of minimum.");
         if (input.MinimumMinutes is < 0 or > 1440 || input.MinimumAmount is < 0 or > 1_000_000) throw AppException.Invalid("Enter a valid minimum.");
         var rate = new TableRate
         {
-            TableRateId = rateId ?? 0, RateName = Text.Required(input.RateName, "Rate name", 50), RatePerMinute = input.RatePerMinute, MinimumType = input.MinimumType,
-            MinimumMinutes = input.MinimumType == ChargeCalculator.MinimumByTime ? input.MinimumMinutes : 0,
-            MinimumAmount = input.MinimumType == ChargeCalculator.MinimumByAmount ? input.MinimumAmount : 0, Status = 1,
+            TableRateId = rateId ?? 0, RateName = Text.Required(input.RateName, "Rate name", 50), ChargeBy = input.ChargeBy,
+            RatePerMinute = byMinute ? input.RatePerMinute : 0, RatePerFrame = byFrame ? input.RatePerFrame : 0, MinimumType = input.MinimumType,
+            MinimumMinutes = byMinute && input.MinimumType == ChargeCalculator.MinimumByTime ? input.MinimumMinutes : 0,
+            MinimumAmount = byMinute && input.MinimumType == ChargeCalculator.MinimumByAmount ? input.MinimumAmount : 0, Status = 1,
         };
         await db.InTransaction(async () =>
         {

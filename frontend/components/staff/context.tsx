@@ -13,6 +13,8 @@ interface Staff {
   can: (permission: string) => boolean
   reloadBoard: () => Promise<void>
   reloadClub: () => Promise<void>
+  /** opens another section */
+  go: (section: string) => void
   openInvoice: (id: number) => void
   /** goes up whenever anything changes, so lists know to reload */
   version: number

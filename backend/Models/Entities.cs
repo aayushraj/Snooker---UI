@@ -35,6 +35,8 @@ public class TableRate : BaseEntity
 {
     public int TableRateId { get; set; }
     public string RateName { get; set; } = "";
+    public int ChargeBy { get; set; }
+    public decimal RatePerFrame { get; set; }
     public decimal RatePerMinute { get; set; }
     public int MinimumType { get; set; }
     public int MinimumMinutes { get; set; }
@@ -50,6 +52,8 @@ public class SnookerTable : BaseEntity
     public int TableRateId { get; set; }
     public string QrCode { get; set; } = "";
     public string RateName { get; set; } = "";
+    public int ChargeBy { get; set; }
+    public decimal RatePerFrame { get; set; }
     public decimal RatePerMinute { get; set; }
     public int MinimumType { get; set; }
     public int MinimumMinutes { get; set; }
@@ -68,6 +72,10 @@ public class TableSession : BaseEntity
     public int CustomerId { get; set; }
     public DateTime StartTime { get; set; }
     public DateTime? EndTime { get; set; }
+    public int? TableRateId { get; set; }
+    public int ChargeBy { get; set; }
+    public decimal RatePerFrame { get; set; }
+    public int Frames { get; set; }
     public decimal RatePerMinute { get; set; }
     public int MinimumType { get; set; }
     public int MinimumMinutes { get; set; }
@@ -82,6 +90,24 @@ public class TableSession : BaseEntity
     public string? LinkCode { get; set; }
     public DateTime? LinkCodeExpiresAt { get; set; }
     public int LinkCodeAttempts { get; set; }
+
+    /// <summary>What was played at other rates before the game moved, oldest first.</summary>
+    public List<SessionPart> Parts { get; set; } = [];
+}
+
+public class SessionPart
+{
+    public int SessionPartId { get; set; }
+    public int SessionId { get; set; }
+    public int TableId { get; set; }
+    public string TableLabel { get; set; } = "";
+    public int ChargeBy { get; set; }
+    public decimal RatePerMinute { get; set; }
+    public decimal RatePerFrame { get; set; }
+    public int Frames { get; set; }
+    public int PlayedMinutes { get; set; }
+    public decimal Amount { get; set; }
+    public DateTime EndTime { get; set; }
 }
 
 public static class SessionStatus { public const int Running = 1, Stopped = 2, Completed = 3, Cancelled = 4; }
@@ -95,6 +121,7 @@ public class SessionRequest : BaseEntity
     public DateTime ExpiresAt { get; set; }
     public string? DecisionReason { get; set; }
     public int? SessionId { get; set; }
+    public int? ChargeBy { get; set; }
 }
 
 public static class RequestStatus { public const int Pending = 1, Approved = 2, Rejected = 3, Cancelled = 4, Expired = 5; }
@@ -117,6 +144,53 @@ public class Invoice : BaseEntity
 }
 
 public static class InvoiceStatus { public const int Unpaid = 1, PartlyPaid = 2, Paid = 3, Cancelled = 4; }
+
+public class ItemCategory
+{
+    public int CategoryId { get; set; }
+    public string CategoryName { get; set; } = "";
+}
+
+public class MenuItem
+{
+    public int ItemId { get; set; }
+    public int CategoryId { get; set; }
+    public string ItemName { get; set; } = "";
+    public string? Description { get; set; }
+    public decimal SellingPrice { get; set; }
+    public bool IsAvailable { get; set; }
+}
+
+public class Order : BaseEntity
+{
+    public int OrderId { get; set; }
+    public string OrderNumber { get; set; } = "";
+    public int CustomerId { get; set; }
+    public int? SessionId { get; set; }
+    public int? TableId { get; set; }
+    public int? GuestDeviceId { get; set; }
+    public string? GuestName { get; set; }
+    public string? Notes { get; set; }
+    public string? CancelReason { get; set; }
+    public int? InvoiceId { get; set; }
+    /// <summary>Where to bring it: the table being played on, or the one whose code was scanned.</summary>
+    public string? TableLabel { get; set; }
+    public int? InvoiceStatus { get; set; }
+    public List<OrderLine> Lines { get; set; } = [];
+    public decimal Total => Lines.Sum(l => l.Total);
+}
+
+public class OrderLine
+{
+    public int OrderItemId { get; set; }
+    public int OrderId { get; set; }
+    public string ItemName { get; set; } = "";
+    public int Quantity { get; set; }
+    public decimal UnitPrice { get; set; }
+    public decimal Total => Quantity * UnitPrice;
+}
+
+public static class OrderStatus { public const int New = 1, Preparing = 2, Ready = 3, Served = 4, Cancelled = 5; }
 
 public record InvoiceLine(string Description, decimal Quantity, decimal UnitPrice, decimal LineTotal, decimal DiscountAmount);
 public record Payment(int PaymentMethod, decimal Amount, string? ReferenceNumber, DateTime PaidAt);
